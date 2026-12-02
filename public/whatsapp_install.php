@@ -127,7 +127,8 @@ $ready=$protectedKey??false;
 <label>Token de verificação<input type="text" name="meta_verify_token" required minlength="8" maxlength="128" autocomplete="off" value="<?=instE($meta['verify_token']??'')?>" placeholder="Crie ou informe o token configurado na Meta"><small>Copie exatamente este valor para o campo “Verificar token” da Meta. Ele valida o desafio GET do callback.</small></label>
 <div class="two">
 <label>URL de callback<input type="url" readonly value="<?=instE($meta['callback_url']??'https://zapapi.inf.br/webhooks/meta')?>"></label>
-<label>Versão da Graph API<input type="text" readonly value="<?=instE($meta['graph_version']??'v26.0')?>"></label>
+<?php $graphVersions=['v27.0','v26.0','v25.0'];$currentGraphVersion=(string)($meta['graph_version']??'v27.0');if($currentGraphVersion!==''&&!in_array($currentGraphVersion,$graphVersions,true))array_unshift($graphVersions,$currentGraphVersion); ?>
+<label>Versão da Graph API<select name="graph_version" required><?php foreach($graphVersions as $version): ?><option value="<?=instE($version)?>" <?=$currentGraphVersion===$version?'selected':''?>><?=instE($version)?><?=$version==='v27.0'?' · mais recente':''?></option><?php endforeach; ?></select><small>Versão usada nas chamadas do ZapApi à Graph API.</small></label>
 </div>
 <label>URL base da Graph API<input type="url" readonly value="https://graph.facebook.com/"></label>
 <button class="btn" type="submit">Salvar configuração Meta →</button>
