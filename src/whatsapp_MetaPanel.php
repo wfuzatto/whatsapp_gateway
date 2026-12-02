@@ -10,10 +10,12 @@ require_once __DIR__.'/whatsapp_Graph.php';
 final class WhatsAppMetaPanel {
     private static function currentUser(): array {
         WhatsAppPortal::csrf();
+        WhatsAppPortal::ensureNumberLimitSchema();
         $userId=(int)($_SESSION['whatsapp_user_id']??0);
         if($userId<1) throw new HttpError('Faça login para acessar as integrações.',401);
         $s=db()->prepare("SELECT u.id,u.name,u.tenant_id,t.name AS company,t.status AS tenant_status,
-            s.status AS subscription_status,p.max_numbers
+            s.status AS subscription_status,
+            COALESCE(s.max_numbers_override,p.max_numbers) AS max_numbers
             FROM whatsapp_users u JOIN whatsapp_tenants t ON t.id=u.tenant_id
             LEFT JOIN whatsapp_subscriptions s ON s.tenant_id=t.id
             LEFT JOIN whatsapp_plans p ON p.id=s.plan_id
@@ -151,7 +153,7 @@ final class WhatsAppMetaPanel {
             $tenant=(int)$user['tenant_id'];
             $s=$pdo->prepare('SELECT id FROM whatsapp_tenants WHERE id=? FOR UPDATE');
             $s->execute([$tenant]);
-            $s=$pdo->prepare("SELECT s.status,p.max_numbers FROM whatsapp_subscriptions s
+            $s=$pdo->prepare("SELECT s.status,COALESCE(s.max_numbers_override,p.max_numbers) AS max_numbers FROM whatsapp_subscriptions s
                    JOIN whatsapp_plans p ON p.id=s.plan_id WHERE s.tenant_id=?");
             $s->execute([$tenant]);$sub=$s->fetch();
             if(!$sub||$sub['status']!=='active')
@@ -195,6 +197,108 @@ final class WhatsAppMetaPanel {
         }
         audit($id,'meta.account.connected',['waba_id'=>$waba,'phone_number_id'=>$phone]);
         self::flash('Conexão validada com a Meta e token armazenado criptografado.');
+    }
+    private static function deleteAccount(array $user,array $post): never {
+        $tenantId=(int)$user['tenant_id'];
+        $accountId=self::accountId($post);
+        if(($post['confirm_delete']??null)!=='1')
+            throw new HttpError('Confirme a remoção do número e dos dados associados.',422);
+
+        // Prepare as tabelas auxiliares antes da transação (DDL pode efetuar commit implícito no MySQL).
+        require_once __DIR__.'/whatsapp_Campaigns.php';
+        require_once __DIR__.'/whatsapp_Fcm.php';
+        require_once __DIR__.'/whatsapp_Rules.php';
+        WhatsAppApiSecurity::ensureSchema();
+        WhatsAppCampaigns::ensureSchema();
+        WhatsAppFcm::ensureSchema();
+        WhatsAppFcm::ensureReadCursorSchema();
+        Rules::ensureStatusEventSchema();
+
+        $pdo=db();
+        $pdo->beginTransaction();
+        try {
+            $st=$pdo->prepare('SELECT id,name,waba_id,phone_number_id FROM whatsapp_accounts
+                WHERE tenant_id=? AND id=? FOR UPDATE');
+            $st->execute([$tenantId,$accountId]);
+            $account=$st->fetch();
+            if(!$account)throw new HttpError('Este número não pertence à sua empresa ou já foi removido.',404);
+
+            $st=$pdo->prepare("SELECT id FROM whatsapp_campaigns
+                WHERE tenant_id=? AND account_id=? AND status='sending' FOR UPDATE");
+            $st->execute([$tenantId,$accountId]);
+            if($st->fetch())throw new HttpError('Há uma campanha enviando neste número. Aguarde o término e tente novamente.',409);
+
+            $st=$pdo->prepare("SELECT id,status FROM whatsapp_jobs WHERE tenant_id=? AND account_id=?
+                AND status IN ('queued','processing','retry') FOR UPDATE");
+            $st->execute([$tenantId,$accountId]);
+            $jobs=$st->fetchAll();
+            foreach($jobs as $job)if($job['status']==='processing')
+                throw new HttpError('Há uma mensagem sendo processada neste número. Aguarde e tente novamente.',409);
+
+            $st=$pdo->prepare("SELECT id,status FROM whatsapp_mobile_push_jobs WHERE tenant_id=? AND account_id=?
+                AND status IN ('queued','processing','retry') FOR UPDATE");
+            $st->execute([$tenantId,$accountId]);
+            $pushJobs=$st->fetchAll();
+            foreach($pushJobs as $job)if($job['status']==='processing')
+                throw new HttpError('Há uma notificação sendo processada neste número. Aguarde e tente novamente.',409);
+
+            $pdo->prepare("DELETE FROM whatsapp_api_rate_limits WHERE
+                (credential_type='legacy' AND credential_id IN
+                    (SELECT id FROM whatsapp_api_keys WHERE tenant_id=? AND account_id=?)) OR
+                (credential_type='token' AND credential_id IN
+                    (SELECT id FROM whatsapp_api_tokens WHERE tenant_id=? AND account_id=?))")
+                ->execute([$tenantId,$accountId,$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_auto_api_token_delivery WHERE tenant_id=? AND token_id IN
+                (SELECT id FROM whatsapp_api_tokens WHERE tenant_id=? AND account_id=?)')
+                ->execute([$tenantId,$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_api_tokens WHERE tenant_id=? AND account_id=?')->execute([$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_api_keys WHERE tenant_id=? AND account_id=?')->execute([$tenantId,$accountId]);
+
+            // Pendências ainda não iniciadas deixam de ser válidas ao apagar a conexão.
+            $pdo->prepare("DELETE FROM whatsapp_jobs WHERE tenant_id=? AND account_id=? AND status IN ('queued','retry')")
+                ->execute([$tenantId,$accountId]);
+            $pdo->prepare("DELETE FROM whatsapp_mobile_push_jobs WHERE tenant_id=? AND account_id=? AND status IN ('queued','retry')")
+                ->execute([$tenantId,$accountId]);
+
+            $pdo->prepare('DELETE FROM whatsapp_campaign_recipients WHERE tenant_id=? AND account_id=?')
+                ->execute([$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_campaigns WHERE tenant_id=? AND account_id=?')
+                ->execute([$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_message_status_events WHERE tenant_id=? AND account_id=?')
+                ->execute([$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_webhook_events WHERE tenant_id=? AND account_id=?')
+                ->execute([$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_conversation_read_cursors WHERE tenant_id=? AND account_id=?')
+                ->execute([$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_conversations WHERE tenant_id=? AND account_id=?')
+                ->execute([$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_jobs WHERE tenant_id=? AND account_id=?')
+                ->execute([$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_mobile_push_jobs WHERE tenant_id=? AND account_id=?')
+                ->execute([$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_messages WHERE tenant_id=? AND account_id=?')
+                ->execute([$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_contacts WHERE tenant_id=? AND account_id=?')
+                ->execute([$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_audit_logs WHERE tenant_id=? AND account_id=?')
+                ->execute([$tenantId,$accountId]);
+            $pdo->prepare('DELETE FROM whatsapp_accounts WHERE tenant_id=? AND id=?')->execute([$tenantId,$accountId]);
+
+            $pdo->prepare('DELETE FROM whatsapp_wabas WHERE tenant_id=? AND waba_id=?
+                AND NOT EXISTS (SELECT 1 FROM whatsapp_accounts WHERE tenant_id=? AND waba_id=?)')
+                ->execute([$tenantId,$account['waba_id'],$tenantId,$account['waba_id']]);
+            $details=json_encode([
+                'account_id'=>$accountId,'name'=>$account['name'],
+                'waba_id'=>$account['waba_id'],'phone_number_id'=>$account['phone_number_id']
+            ],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+            $pdo->prepare('INSERT INTO whatsapp_audit_logs(tenant_id,account_id,action,details)
+                VALUES (?,NULL,"meta.account.deleted",?)')->execute([$tenantId,$details]);
+            $pdo->commit();
+        }catch(Throwable $e){
+            if($pdo->inTransaction())$pdo->rollBack();
+            throw $e;
+        }
+        self::flash('Número removido da ZapApi. O histórico e as credenciais associados também foram apagados.');
     }
     public static function templatePayload(array $post): array {
         $mode=self::field($post,'template_mode',16);
@@ -386,6 +490,7 @@ final class WhatsAppMetaPanel {
                 $action=self::field($_POST,'action',30);
                 switch($action){
                     case 'connect':self::connect($user,$_POST);
+                    case 'delete_account':self::deleteAccount($user,$_POST);
                     case 'submit':self::submitTemplate($user,$_POST);
                     case 'check':self::statusCheck($user,$_POST);
                     case 'subscribe':self::subscribe($user,$_POST);
