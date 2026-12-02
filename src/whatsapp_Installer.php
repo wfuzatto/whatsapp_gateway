@@ -51,10 +51,13 @@ final class WhatsAppInstaller {
             $st->execute([$id]);return $st->fetch() ?: null;
         }catch(Throwable $e){return null;}
     }
-    public static function currentAdminWebhookVerifyToken(): ?string {
+    public static function currentAdminMetaSettings(): ?array {
         if(!self::currentAdmin())return null;
-        $token=config('META_VERIFY_TOKEN');
-        return $token!==''?$token:null;
+        return [
+            'app_id'=>config('META_APP_ID'),
+            'app_secret_configured'=>config('META_APP_SECRET')!=='',
+            'verify_token'=>config('META_VERIFY_TOKEN')
+        ];
     }
     private static function isInstalled(): bool {
         if(is_file(self::path('lock')))return true;
@@ -150,6 +153,8 @@ final class WhatsAppInstaller {
             'META_APP_SECRET'=>$appSecret,
             'META_VERIFY_TOKEN'=>$verifyToken
         ]);
+        if(($post['return_to']??'')==='meta_webhooks')
+            self::redirect('/painel/meta?webhook_token_saved=1#webhooks');
         self::redirect('/admin/meta?saved=1');
     }
     private static function redirect(string $path): never {
