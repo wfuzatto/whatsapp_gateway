@@ -2,7 +2,7 @@
 APP_ENV=production
 APP_REQUIRE_HTTPS=1
 APP_BASE_PATH=
-GRAPH_VERSION=v26.0
+GRAPH_VERSION=v27.0
 MCP_ALLOWED_ORIGINS=https://zapapi.inf.br
 DB_HOST=zapapi1.mysql.dbaas.com.br
 DB_PORT=3306

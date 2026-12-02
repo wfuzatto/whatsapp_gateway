@@ -82,7 +82,7 @@ final class WhatsAppInstaller {
             'app_secret_configured'=>config('META_APP_SECRET')!=='',
             'verify_token'=>config('META_VERIFY_TOKEN'),
             'callback_url'=>'https://zapapi.inf.br/webhooks/meta',
-            'graph_version'=>config('GRAPH_VERSION','v26.0')
+            'graph_version'=>config('GRAPH_VERSION','v27.0')
         ];
     }
     private static function updatePrivateEnv(array $updates): void {
@@ -138,6 +138,9 @@ final class WhatsAppInstaller {
         $appId=self::input($post,'meta_app_id');
         $appSecret=self::input($post,'meta_app_secret');
         $verifyToken=self::input($post,'meta_verify_token');
+        $graphVersion=self::input($post,'graph_version');
+        $currentGraphVersion=config('GRAPH_VERSION','v27.0');
+        if($graphVersion==='')$graphVersion=$currentGraphVersion;
         if(!preg_match('/^[0-9]{1,40}$/D',$appId))
             throw new HttpError('Informe um Meta App ID numérico válido.',422);
         if($appSecret!==''&&!preg_match('/^[A-Fa-f0-9]{32}$/D',$appSecret))
@@ -147,11 +150,15 @@ final class WhatsAppInstaller {
         if(strlen($verifyToken)<8||strlen($verifyToken)>128||
             !preg_match('/^[A-Za-z0-9._*~-]+$/D',$verifyToken))
             throw new HttpError('Informe o token de verificação (8 a 128 caracteres seguros).',422);
+        if(!in_array($graphVersion,['v25.0','v26.0','v27.0'],true)&&
+            $graphVersion!==$currentGraphVersion)
+            throw new HttpError('Selecione uma versão disponível da Graph API.',422);
         if($appSecret==='')$appSecret=config('META_APP_SECRET');
         self::updatePrivateEnv([
             'META_APP_ID'=>$appId,
             'META_APP_SECRET'=>$appSecret,
-            'META_VERIFY_TOKEN'=>$verifyToken
+            'META_VERIFY_TOKEN'=>$verifyToken,
+            'GRAPH_VERSION'=>$graphVersion
         ]);
         if(($post['return_to']??'')==='meta_webhooks')
             self::redirect('/painel/meta?webhook_token_saved=1#webhooks');
@@ -186,7 +193,7 @@ final class WhatsAppInstaller {
             'APP_ENV=production',
             'APP_REQUIRE_HTTPS=1',
             'TRUST_PROXY=0',
-            'GRAPH_VERSION=v26.0',
+            'GRAPH_VERSION=v27.0',
             'DB_HOST='.$host,
             'DB_PORT='.$port,
             'DB_NAME='.$name,
