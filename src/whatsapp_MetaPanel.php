@@ -478,7 +478,10 @@ final class WhatsAppMetaPanel {
         $oneTimeKey=$_SESSION['whatsapp_meta_one_time_key']??null;
         unset($_SESSION['whatsapp_meta_one_time_key']);
         $csrf=WhatsAppPortal::csrf();
-        $globalWebhookVerifyToken=WhatsAppInstaller::currentAdminWebhookVerifyToken();
+        $globalMetaSettings=WhatsAppInstaller::currentAdminMetaSettings();
+        $canEditGlobalWebhookToken=$globalMetaSettings!==null &&
+            (bool)preg_match('/^[0-9]{1,40}$/D',(string)($globalMetaSettings['app_id']??'')) &&
+            !empty($globalMetaSettings['app_secret_configured']);
         if(!defined('WHATSAPP_META_PANEL_VIEW'))define('WHATSAPP_META_PANEL_VIEW',true);
         require dirname(__DIR__).'/public/whatsapp_meta_panel.php';
     }
