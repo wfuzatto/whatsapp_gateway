@@ -166,6 +166,7 @@ CREATE TABLE whatsapp_subscriptions (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   tenant_id BIGINT UNSIGNED NOT NULL UNIQUE,
   plan_id BIGINT UNSIGNED NOT NULL,
+  max_numbers_override SMALLINT UNSIGNED NULL DEFAULT NULL,
   price_cents_snapshot INT UNSIGNED NOT NULL,
   status ENUM('pending_activation','active','suspended','cancelled') NOT NULL DEFAULT 'pending_activation',
   started_at DATETIME NULL DEFAULT NULL,

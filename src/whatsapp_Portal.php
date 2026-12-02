@@ -8,6 +8,8 @@ require_once __DIR__.'/whatsapp_ApiSecurity.php';
  * uma assinatura pendente. O pagamento NAO e processado neste projeto.
  */
 final class WhatsAppPortal {
+    private static bool $numberLimitSchemaReady=false;
+
     private static function session(): void {
         if (session_status() === PHP_SESSION_ACTIVE) return;
         ini_set('session.use_strict_mode','1');
@@ -24,6 +26,23 @@ final class WhatsAppPortal {
         self::session();
         if (!isset($_SESSION['whatsapp_csrf'])) $_SESSION['whatsapp_csrf']=bin2hex(random_bytes(32));
         return (string)$_SESSION['whatsapp_csrf'];
+    }
+    public static function ensureNumberLimitSchema(): void {
+        if(self::$numberLimitSchemaReady)return;
+        $pdo=db();
+        $check=$pdo->prepare("SELECT COUNT(*) FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='whatsapp_subscriptions'
+              AND COLUMN_NAME='max_numbers_override'");
+        $check->execute();
+        if((int)$check->fetchColumn()===0){
+            try{
+                $pdo->exec('ALTER TABLE whatsapp_subscriptions ADD COLUMN max_numbers_override SMALLINT UNSIGNED NULL DEFAULT NULL AFTER plan_id');
+            }catch(PDOException $e){
+                $check->execute();
+                if((int)$check->fetchColumn()===0)throw $e;
+            }
+        }
+        self::$numberLimitSchemaReady=true;
     }
     private static function verifyCsrf(array $post): void {
         $token=$post['csrf'] ?? null;
@@ -170,11 +189,14 @@ final class WhatsAppPortal {
         self::redirect(($post['destino']??null)==='token'?'/painel/meta#api':'/painel');
     }
     private static function user(): ?array {
+        self::ensureNumberLimitSchema();
         $id=(int)($_SESSION['whatsapp_user_id'] ?? 0);
         if($id<=0)return null;
         $s=db()->prepare("SELECT u.id,u.name,u.email,u.tenant_id,t.name AS company,t.slug,
             s.status AS subscription_status,s.price_cents_snapshot,
-            p.slug AS plan_slug,p.title AS plan_title,p.max_numbers
+            p.slug AS plan_slug,p.title AS plan_title,
+            COALESCE(s.max_numbers_override,p.max_numbers) AS max_numbers,
+            s.max_numbers_override
             FROM whatsapp_users u
             JOIN whatsapp_tenants t ON t.id=u.tenant_id
             LEFT JOIN whatsapp_subscriptions s ON s.tenant_id=t.id

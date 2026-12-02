@@ -326,8 +326,29 @@ final class WhatsAppInstaller {
         if(!self::currentAdmin())throw new HttpError('Acesso negado.',403);
         $action=self::input($post,'action');
         $slug=self::input($post,'tenant_slug');
-        if(!in_array($action,['activate','suspend'],true) ||
-           !preg_match('/^[a-z0-9][a-z0-9-]{2,79}$/D',$slug))
+        if(!preg_match('/^[a-z0-9][a-z0-9-]{2,79}$/D',$slug))
+            throw new HttpError('Ação ou cliente inválido.',422);
+        if($action==='set_limit'){
+            $raw=$post['max_numbers_override']??null;
+            if(!is_string($raw))throw new HttpError('Limite de números inválido.',422);
+            $raw=trim($raw);
+            $limit=null;
+            if($raw!==''){
+                if(!ctype_digit($raw)||(int)$raw>65535)
+                    throw new HttpError('Informe um limite entre 0 e 65.535, ou deixe vazio para usar o limite do plano.',422);
+                $limit=(int)$raw;
+            }
+            $s=db()->prepare('UPDATE whatsapp_subscriptions s JOIN whatsapp_tenants t ON t.id=s.tenant_id
+                SET s.max_numbers_override=? WHERE t.slug=?');
+            $s->execute([$limit,$slug]);
+            if($s->rowCount()===0){
+                $check=db()->prepare('SELECT 1 FROM whatsapp_subscriptions s JOIN whatsapp_tenants t ON t.id=s.tenant_id WHERE t.slug=?');
+                $check->execute([$slug]);
+                if(!$check->fetchColumn())throw new HttpError('Assinatura do cliente não encontrada.',404);
+            }
+            self::redirect('/admin?limit_saved=1');
+        }
+        if(!in_array($action,['activate','suspend'],true))
             throw new HttpError('Ação ou cliente inválido.',422);
         $s=db()->prepare("UPDATE whatsapp_subscriptions s
             JOIN whatsapp_tenants t ON t.id=s.tenant_id
@@ -339,8 +360,12 @@ final class WhatsAppInstaller {
         self::redirect('/admin');
     }
     private static function dashboard(): array {
+        WhatsAppPortal::ensureNumberLimitSchema();
         $s=db()->query("SELECT t.slug,t.name AS company,u.email,
-            p.title AS plan,s.price_cents_snapshot,s.status,s.created_at
+            p.title AS plan,s.price_cents_snapshot,s.status,s.created_at,
+            p.max_numbers AS plan_max_numbers,s.max_numbers_override,
+            COALESCE(s.max_numbers_override,p.max_numbers) AS effective_max_numbers,
+            (SELECT COUNT(*) FROM whatsapp_accounts a WHERE a.tenant_id=s.tenant_id) AS connected_numbers
             FROM whatsapp_subscriptions s
             JOIN whatsapp_tenants t ON t.id=s.tenant_id
             JOIN whatsapp_plans p ON p.id=s.plan_id
@@ -390,7 +415,8 @@ final class WhatsAppInstaller {
                 return true;
             }
             if($method!=='GET')throw new HttpError('Método não permitido.',405);
-            self::render('dashboard',['admin'=>$admin,'stats'=>self::dashboard()]);
+            self::render('dashboard',['admin'=>$admin,'stats'=>self::dashboard(),
+                'limitSaved'=>($_GET['limit_saved']??'')==='1']);
             return true;
         } catch(HttpError $e) {
             http_response_code($e->httpStatus);

@@ -16,10 +16,12 @@ final class WhatsAppConsole {
     private static function csrf(): string { return WhatsAppPortal::csrf(); }
     private static function user(): array {
         self::csrf();
+        WhatsAppPortal::ensureNumberLimitSchema();
         $id=(int)($_SESSION['whatsapp_user_id']??0);
         if($id<1)self::redirect('/entrar');
         $s=db()->prepare('SELECT u.id,u.name,u.email,u.tenant_id,t.name AS company,t.slug,
-            sub.status AS subscription_status,p.title AS plan_title,p.max_numbers
+            sub.status AS subscription_status,p.title AS plan_title,
+            COALESCE(sub.max_numbers_override,p.max_numbers) AS max_numbers
             FROM whatsapp_users u JOIN whatsapp_tenants t ON t.id=u.tenant_id
             LEFT JOIN whatsapp_subscriptions sub ON sub.tenant_id=t.id
             LEFT JOIN whatsapp_plans p ON p.id=sub.plan_id
