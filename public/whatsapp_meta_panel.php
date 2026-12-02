@@ -77,7 +77,7 @@ input:focus,select:focus,textarea:focus{border-color:#139e71;box-shadow:0 0 0 3p
 label small{display:block;font-weight:450;color:#799086;font-size:.76rem;margin-top:5px}
 .twocol{display:grid;grid-template-columns:1fr 1fr;gap:13px}
 .btn{border:0;border-radius:10px;padding:12px 17px;background:#0b6f52;color:white;font-weight:800;display:inline-flex;gap:8px;justify-content:center;align-items:center;text-align:center}
-.btn:hover{background:#078361}.btn.secondary{background:#e8f6ef;color:#087250}.btn.light{background:#f0f5f1;color:#315d4d}
+.btn:hover{background:#078361}.btn.secondary{background:#e8f6ef;color:#087250}.btn.light{background:#f0f5f1;color:#315d4d}.btn.danger{background:#fff0ec;color:#9d382d;border:1px solid #ecc5b8}.btn.danger:hover{background:#ffe3dc}
 .btn:disabled{background:#adbfb3;cursor:not-allowed}
 .btn.tiny{padding:8px 12px;font-size:.79rem}
 .buttonrow{display:flex;flex-wrap:wrap;gap:9px;align-items:center}
@@ -152,6 +152,7 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 </div><div class="buttonrow">
 <a class="btn tiny secondary" href="/painel/meta?conta=<?=rawurlencode((string)$a['id'])?>#templates">Templates</a>
 <form method="post" action="/painel/meta"><input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="check"><input type="hidden" name="account_id" value="<?=metaE($a['id'])?>"><button class="btn tiny light" type="submit">Testar</button></form>
+<form method="post" action="/painel/meta" onsubmit="return confirm('Remover este número da ZapApi? O histórico de mensagens, contatos, campanhas, eventos e credenciais vinculados será apagado. Isso não remove o número da Meta.');"><input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="delete_account"><input type="hidden" name="account_id" value="<?=metaE($a['id'])?>"><input type="hidden" name="confirm_delete" value="1"><button class="btn tiny danger" type="submit">Apagar número</button></form>
 </div></div>
 <?php endforeach; ?>
 <?php endif; ?>
