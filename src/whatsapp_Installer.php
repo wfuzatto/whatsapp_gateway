@@ -51,6 +51,11 @@ final class WhatsAppInstaller {
             $st->execute([$id]);return $st->fetch() ?: null;
         }catch(Throwable $e){return null;}
     }
+    public static function currentAdminWebhookVerifyToken(): ?string {
+        if(!self::currentAdmin())return null;
+        $token=config('META_VERIFY_TOKEN');
+        return $token!==''?$token:null;
+    }
     private static function isInstalled(): bool {
         if(is_file(self::path('lock')))return true;
         if(config('DB_PASSWORD')==='')return false;

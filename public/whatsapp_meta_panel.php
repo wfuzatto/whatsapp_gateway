@@ -225,12 +225,15 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 <div class="twocol" style="margin-top:8px">
 <label>Meta App ID<input readonly value="<?=metaE(config('META_APP_ID')?:'Não configurado')?>"></label>
 <label>App Secret<input type="password" readonly value="<?=config('META_APP_SECRET')!==''?'************':''?>" placeholder="<?=config('META_APP_SECRET')!==''?'Configurado no servidor':'Pendente no servidor'?>"></label>
-<label>Token de verificação<input type="password" readonly value="<?=config('META_VERIFY_TOKEN')!==''?'************':''?>" placeholder="<?=config('META_VERIFY_TOKEN')!==''?'Configurado no servidor':'Pendente no servidor'?>"></label>
+<div><label for="metaWebhookVerifyToken">Token de verificação</label><div style="display:flex;gap:8px;align-items:center">
+<input id="metaWebhookVerifyToken" type="password" readonly value="<?=metaE($globalWebhookVerifyToken??'')?>" placeholder="<?=config('META_VERIFY_TOKEN')!==''?'Disponível para superadministrador':'Pendente no servidor'?>" style="flex:1;min-width:0">
+<?php if($globalWebhookVerifyToken!==null): ?><button class="btn tiny light" type="button" data-webhook-token-toggle aria-controls="metaWebhookVerifyToken" aria-pressed="false">Mostrar</button><?php else: ?><a class="btn tiny light" href="/admin/meta">Acesso admin</a><?php endif; ?>
+</div></div>
 <label>Versão da Graph API<input readonly value="<?=metaE(config('GRAPH_VERSION','v26.0'))?>"></label>
 <label>URL base da Graph API<input readonly value="https://graph.facebook.com/"></label>
 <label>Endpoint de callback<input readonly value="https://zapapi.inf.br/webhooks/meta"></label>
 </div>
-<p style="margin:10px 0 0;font-size:.8rem;color:#567065">O App Secret e o token de verificação não são exibidos para clientes. O superadministrador pode configurar os valores em <a class="link" href="/admin/meta">Configuração global da Meta</a>.</p>
+<p style="margin:10px 0 0;font-size:.8rem;color:#567065">O App Secret nunca é exibido. O token de verificação só pode ser revelado com uma sessão autenticada de superadministrador; acesse <a class="link" href="/admin/meta">Configuração global da Meta</a>.</p>
 </div>
 <div class="aside"><b>Eventos recomendados</b><p class="mono" style="margin:10px 0">messages<br>message_template_status_update<br>message_template_quality_update<br>template_category_update</p><span style="font-size:.78rem;color:#567065">A disponibilidade exata depende das permissões do seu aplicativo e dos campos atuais da Meta.</span></div>
 <?php if($accounts): ?><form method="post" action="/painel/meta" style="margin-top:16px" class="form">
@@ -275,4 +278,18 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 </div>
 </main>
 <footer class="whatsapp-app-footer">ZapApi · Integração Cloud API oficial da Meta · Os templates ficam sujeitos às políticas e revisão da Meta.</footer>
-</div></div></body></html>
+</div></div>
+<script>
+document.addEventListener('click',function(event){
+    const button=event.target.closest('[data-webhook-token-toggle]');
+    if(!button)return;
+    const input=document.getElementById(button.getAttribute('aria-controls'));
+    if(!input)return;
+    const revealing=input.type==='password';
+    input.type=revealing?'text':'password';
+    button.textContent=revealing?'Ocultar':'Mostrar';
+    button.setAttribute('aria-pressed',revealing?'true':'false');
+    if(revealing)input.select();
+});
+</script>
+</body></html>
