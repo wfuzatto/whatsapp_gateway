@@ -131,6 +131,103 @@ header('Cache-Control: no-store');
   </div>
 
   <section class="card">
+    <h2>Fluxo completo: e-mail de hóspede → WhatsApp</h2>
+    <p>Uma automação pode ler um e-mail de check-in, check-out ou aniversário, preparar uma mensagem e enviá-la pelo número autorizado. O fluxo não exige conhecer os nomes dos templates antes da consulta.</p>
+    <ol class="steps">
+      <li>Receba e valide o e-mail: confira remetente/formato, extraia o evento, a reserva, o nome e o telefone; normalize o telefone com DDI. Envie dados ambíguos para revisão humana.</li>
+      <li>Consulte <code class="inline">tools/list</code> para descobrir as ferramentas disponíveis para o token. Depois chame <code class="inline">templates_list</code> para consultar na Meta os templates, idiomas, componentes e status do número autorizado.</li>
+      <li>Escolha apenas um template com status <code class="inline">APPROVED</code>, idioma correto e associação previamente configurada para aquele evento. Não deduza a finalidade somente pelo nome do template.</li>
+      <li>Confirme que o contato tem consentimento registrado na ZapAPI. O MCP não cria ou altera consentimentos; registre-os na seção Contatos do painel antes de automatizar o envio.</li>
+      <li>Enfileire com <code class="inline">messages_send</code>, preenchendo variáveis com dados confirmados e usando uma chave de idempotência estável para aquela intenção de envio.</li>
+      <li>Guarde o <code class="inline">job_id</code>, acompanhe o processamento com <code class="inline">jobs_get</code> e mostre o resultado por hóspede. “Na fila” não significa “entregue”.</li>
+      <li>Para respostas dos hóspedes, consulte <code class="inline">events_list</code> por polling e persista o cursor antes da próxima consulta. Não processe o mesmo evento ou e-mail duas vezes.</li>
+    </ol>
+    <p class="notice"><strong>Consentimento:</strong> possuir o telefone em um e-mail ou reserva não comprova autorização para mensagens. O envio de templates é recusado se não houver opt-in registrado. Não contorne essa validação; encaminhe o hóspede para revisão até o consentimento ser registrado.</p>
+  </section>
+
+  <section class="card">
+    <h2>1. Descobrir os templates atuais</h2>
+    <p><code class="inline">tools/list</code> lista ferramentas, não o conteúdo dos templates. A ferramenta <code class="inline">templates_list</code> consulta os modelos diretamente na Meta. Ela exige <code class="inline">templates:read</code>, além de <code class="inline">mcp:connect</code>. Se não aparecer em <code class="inline">tools/list</code>, confira os escopos do token.</p>
+    <p>O token já limita a empresa e o número. <code class="inline">phone_number_id</code> é opcional; se precisar informá-lo, consulte <code class="inline">accounts_list</code> (escopo <code class="inline">accounts:read</code>) e use somente o ID devolvido para esse token.</p>
+    <pre><code>{
+  "jsonrpc": "2.0",
+  "id": 10,
+  "method": "tools/call",
+  "params": {
+    "name": "templates_list",
+    "arguments": {"limit": 100}
+  }
+}</code></pre>
+    <p>A resposta da ferramenta contém o JSON da Graph API em <code class="inline">content[0].text</code>, com a lista em <code class="inline">data</code>. Cada item pode incluir <code class="inline">name</code>, <code class="inline">language</code>, <code class="inline">status</code>, <code class="inline">category</code> e <code class="inline">components</code>. Use somente itens <code class="inline">APPROVED</code>. Para filtrar, passe <code class="inline">name</code>; para paginar, passe o cursor <code class="inline">paging.cursors.after</code> recebido em <code class="inline">after</code>. O limite máximo é 100.</p>
+  </section>
+
+  <div class="grid">
+    <section class="card">
+      <h2>2. Enviar o template escolhido</h2>
+      <p>Use exatamente o <code class="inline">name</code> e o código de idioma retornados pela consulta. Inclua <code class="inline">components</code> somente quando o modelo aprovado tiver variáveis; mantenha a ordem e o tipo definidos pelos componentes do template.</p>
+      <pre><code>{
+  "jsonrpc": "2.0",
+  "id": 11,
+  "method": "tools/call",
+  "params": {
+    "name": "messages_send",
+    "arguments": {
+      "idempotency_key": "reserva-123-checkin-20261202",
+      "message": {
+        "to": "5511999999999",
+        "type": "template",
+        "template": {
+          "name": "template_aprovado",
+          "language": {"code": "pt_BR"},
+          "components": [
+            {
+              "type": "body",
+              "parameters": [
+                {"type": "text", "text": "Nome confirmado do hóspede"}
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}</code></pre>
+      <p>O número e os valores do exemplo são fictícios. A chave deve ter de 8 a 180 caracteres e ser a mesma em uma repetição da mesma intenção; gere uma chave diferente para cada reserva/evento/contato. Para lotes de e-mail, use uma fila com intervalo configurável e deduplicação pelo ID do e-mail e da reserva.</p>
+      <p>O envio exige o escopo <code class="inline">messages:send</code>. A ZapAPI valida novamente a aprovação do template, idioma e consentimento antes de enfileirar.</p>
+    </section>
+    <section class="card">
+      <h2>3. Acompanhar envios e respostas</h2>
+      <p><code class="inline">messages_send</code> retorna um <code class="inline">job_id</code>. Consulte o job com o escopo <code class="inline">jobs:read</code>; só marque como entregue depois da confirmação da Meta.</p>
+      <pre><code>{
+  "jsonrpc": "2.0",
+  "id": 12,
+  "method": "tools/call",
+  "params": {
+    "name": "jobs_get",
+    "arguments": {"job_id": 123}
+  }
+}</code></pre>
+      <p>Para receber mensagens e mudanças de status, use <code class="inline">events_list</code> com o escopo <code class="inline">events:read</code>. Persista <code class="inline">next_after_id</code> e envie-o como <code class="inline">after_id</code> na próxima chamada:</p>
+      <pre><code>{
+  "jsonrpc": "2.0",
+  "id": 13,
+  "method": "tools/call",
+  "params": {
+    "name": "events_list",
+    "arguments": {"after_id": "123", "limit": 50}
+  }
+}</code></pre>
+      <p>O MCP consulta eventos por polling; não inicia uma conexão espontânea de notificações. Se precisar do histórico completo de uma conversa, use <code class="inline">messages_list</code>.</p>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Token e acesso de rede</h2>
+    <p>Guarde o token em um cofre de segredos ou configuração protegida. Não o envie em e-mails, URLs, código público ou logs. Conceda somente os escopos necessários: <code class="inline">templates:read</code>, <code class="inline">messages:send</code> e, para acompanhar o fluxo, <code class="inline">jobs:read</code> e <code class="inline">events:read</code>; todos dependem de <code class="inline">mcp:connect</code>.</p>
+    <p>Um erro 403 retornado pelo proxy ou pela rede do cliente indica que a requisição pode não ter chegado à ZapAPI; o token não libera esse caminho de rede. Configure o cliente MCP autorizado ou execute a integração em um ambiente com acesso permitido. Não tente contornar controles de rede.</p>
+  </section>
+
+  <section class="card">
     <h2>REST API e mídia</h2>
     <p>Base REST: <code class="inline">https://zapapi.inf.br/v1</code>. As rotas exigem Bearer token e escopo correspondente. Para upload de mídia, use <code class="inline">POST /v1/media</code> com multipart/form-data e o escopo <code class="inline">media:upload</code>; depois passe o ID retornado em <code class="inline">messages_send</code>.</p>
     <pre><code>curl -X POST "https://zapapi.inf.br/v1/messages" \
