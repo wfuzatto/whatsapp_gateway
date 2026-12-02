@@ -217,6 +217,7 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 <?php if($next && $selected): ?><a class="btn secondary" style="margin-top:16px" href="/painel/meta?conta=<?=rawurlencode((string)$selected['id'])?>&after=<?=rawurlencode($next)?>#aprovacoes">Carregar próxima página</a><?php endif; ?>
 </section>
 <section class="box" id="webhooks"><h2>5. Webhooks da Meta</h2>
+<?php if(($_GET['webhook_token_saved']??'')==='1'): ?><div class="notice ok" role="status">Token de verificação atualizado. Use exatamente este mesmo valor na configuração de Webhooks da Meta.</div><?php endif; ?>
 <p class="help">Configure os webhooks para que mensagens recebidas, entregas e mudanças de status dos templates cheguem ao gateway.</p>
 <label style="font-size:.82rem;font-weight:750">URL pública de callback
 <input readonly value="https://zapapi.inf.br/webhooks/meta" onclick="this.select()"></label>
@@ -225,15 +226,32 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 <div class="twocol" style="margin-top:8px">
 <label>Meta App ID<input readonly value="<?=metaE(config('META_APP_ID')?:'Não configurado')?>"></label>
 <label>App Secret<input type="password" readonly value="<?=config('META_APP_SECRET')!==''?'************':''?>" placeholder="<?=config('META_APP_SECRET')!==''?'Configurado no servidor':'Pendente no servidor'?>"></label>
-<div><label for="metaWebhookVerifyToken">Token de verificação</label><div style="display:flex;gap:8px;align-items:center">
-<input id="metaWebhookVerifyToken" type="password" readonly value="<?=metaE($globalWebhookVerifyToken??'')?>" placeholder="<?=config('META_VERIFY_TOKEN')!==''?'Disponível para superadministrador':'Pendente no servidor'?>" style="flex:1;min-width:0">
-<?php if($globalWebhookVerifyToken!==null): ?><button class="btn tiny light" type="button" data-webhook-token-toggle aria-controls="metaWebhookVerifyToken" aria-pressed="false">Mostrar</button><?php else: ?><a class="btn tiny light" href="/admin/meta">Acesso admin</a><?php endif; ?>
-</div></div>
+<div>
+<?php if($canEditGlobalWebhookToken): ?>
+<form method="post" action="/admin/meta" autocomplete="off">
+<input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="meta_app_id" value="<?=metaE($globalMetaSettings['app_id'])?>"><input type="hidden" name="return_to" value="meta_webhooks">
+<label for="metaWebhookVerifyToken">Token de verificação</label>
+<div style="display:flex;gap:8px;align-items:center">
+<input id="metaWebhookVerifyToken" type="password" name="meta_verify_token" required minlength="8" maxlength="128" pattern="[A-Za-z0-9._*~-]+" value="<?=metaE($globalMetaSettings['verify_token'])?>" autocomplete="off" style="flex:1;min-width:0">
+<button class="btn tiny light" type="button" data-webhook-token-toggle aria-controls="metaWebhookVerifyToken" aria-pressed="false">Mostrar</button>
+</div>
+<small style="display:block;margin-top:5px;color:#567065">Mostre para conferir/copiar, ou edite o valor. Use o mesmo token na Meta.</small>
+<button class="btn tiny secondary" type="submit" style="margin-top:9px">Salvar token</button>
+</form>
+<?php else: ?>
+<label for="metaWebhookVerifyToken">Token de verificação</label>
+<div style="display:flex;gap:8px;align-items:center">
+<input id="metaWebhookVerifyToken" type="password" readonly value="" placeholder="<?=config('META_VERIFY_TOKEN')!==''?'Disponível para superadministrador':'Pendente no servidor'?>" style="flex:1;min-width:0">
+<a class="btn tiny light" href="/admin/meta">Ver/alterar token</a>
+</div>
+<small style="display:block;margin-top:5px;color:#567065">A visualização e alteração exigem uma sessão de superadministrador.</small>
+<?php endif; ?>
+</div>
 <label>Versão da Graph API<input readonly value="<?=metaE(config('GRAPH_VERSION','v26.0'))?>"></label>
 <label>URL base da Graph API<input readonly value="https://graph.facebook.com/"></label>
 <label>Endpoint de callback<input readonly value="https://zapapi.inf.br/webhooks/meta"></label>
 </div>
-<p style="margin:10px 0 0;font-size:.8rem;color:#567065">O App Secret nunca é exibido. O token de verificação só pode ser revelado com uma sessão autenticada de superadministrador; acesse <a class="link" href="/admin/meta">Configuração global da Meta</a>.</p>
+<p style="margin:10px 0 0;font-size:.8rem;color:#567065">O App Secret nunca é exibido. O token de verificação é global e só pode ser consultado ou alterado por um superadministrador.</p>
 </div>
 <div class="aside"><b>Eventos recomendados</b><p class="mono" style="margin:10px 0">messages<br>message_template_status_update<br>message_template_quality_update<br>template_category_update</p><span style="font-size:.78rem;color:#567065">A disponibilidade exata depende das permissões do seu aplicativo e dos campos atuais da Meta.</span></div>
 <?php if($accounts): ?><form method="post" action="/painel/meta" style="margin-top:16px" class="form">
