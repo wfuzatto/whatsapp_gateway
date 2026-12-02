@@ -11,7 +11,7 @@ class MetaFailure extends RuntimeException {
 final class Graph {
     public static function call(array $account, string $method, string $path, ?array $payload = null,
                                 array $query = [], ?array $upload = null): array {
-        $version = config('GRAPH_VERSION', 'v26.0');
+        $version = config('GRAPH_VERSION', 'v27.0');
         if (!preg_match('/^v[0-9]{1,2}\.[0-9]{1,2}$/D', $version)) throw new RuntimeException('Invalid Graph version');
         if (!preg_match('~^[0-9a-zA-Z_./-]+$~D', $path) || str_contains($path, '..') || str_starts_with($path, '/'))
             throw new HttpError('Invalid Graph path');
