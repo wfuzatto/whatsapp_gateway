@@ -129,7 +129,7 @@ try {
     if ($path === '/v1/me' && $method === 'GET') {
         requireApiScope($context,'accounts:read');
         response(200,['tenant_id'=>$tenantId,'tenant_slug'=>$context['tenant_slug'],'account_id'=>$accountId,'name'=>$account['name'],'waba_id'=>$waba,
-                      'phone_number_id'=>$phone,'graph_version'=>config('GRAPH_VERSION','v26.0')]);
+                      'phone_number_id'=>$phone,'graph_version'=>config('GRAPH_VERSION','v27.0')]);
     }
 
     if ($path === '/v1/conversations' && $method === 'GET') {
