@@ -247,7 +247,7 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 <small style="display:block;margin-top:5px;color:#567065">A visualização e alteração exigem uma sessão de superadministrador.</small>
 <?php endif; ?>
 </div>
-<label>Versão da Graph API<input readonly value="<?=metaE(config('GRAPH_VERSION','v26.0'))?>"></label>
+<label>Versão da Graph API<input readonly value="<?=metaE(config('GRAPH_VERSION','v27.0'))?>"></label>
 <label>URL base da Graph API<input readonly value="https://graph.facebook.com/"></label>
 <label>Endpoint de callback<input readonly value="https://zapapi.inf.br/webhooks/meta"></label>
 </div>
