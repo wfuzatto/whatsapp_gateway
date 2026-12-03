@@ -365,9 +365,17 @@ header('X-Robots-Tag: noindex, nofollow');
     });
   }
   enhanceStickerVideos(stream);
+  var followLatestMessages=true,initialScrollActive=true;
+  function scrollMessagesToLatest(){if(stream)stream.scrollTop=stream.scrollHeight;}
+  function scheduleScrollToLatest(){if(!stream)return;window.requestAnimationFrame(function(){scrollMessagesToLatest();window.requestAnimationFrame(scrollMessagesToLatest);});}
+  if(stream){
+    stream.addEventListener('scroll',function(){var distance=stream.scrollHeight-stream.scrollTop-stream.clientHeight;if(distance<100)followLatestMessages=true;else if(!initialScrollActive)followLatestMessages=false;});
+    ['load','loadedmetadata','loadeddata'].forEach(function(eventName){stream.addEventListener(eventName,function(){if(followLatestMessages)scheduleScrollToLatest();},true);});
+    window.setTimeout(function(){initialScrollActive=false;},1200);
+  }
   function renderMessages(messages){
     if(!stream)return;
-    var nearBottom=stream.scrollHeight-stream.scrollTop-stream.clientHeight<90,fragment=document.createDocumentFragment();
+    var nearBottom=stream.scrollHeight-stream.scrollTop-stream.clientHeight<100,shouldFollow=nearBottom||followLatestMessages||!stream.dataset.initialized,fragment=document.createDocumentFragment();
     var statusNames={accepted:'Enviada à Meta',sent:'Enviada',delivered:'Entregue',read:'Lida',failed:'Falhou',received:'Recebida'};
     if(!messages.length){var empty=node('div','empty');empty.appendChild(node('b','', 'Sem mensagens'));empty.appendChild(document.createTextNode('Envie um template aprovado para iniciar.'));fragment.appendChild(empty);}
     messages.forEach(function(message){var bubble=node('article','bubble'+(message.direction==='outbound'?' out':''));bubble.dataset.messageId=String(message.id||'');bubble.dataset.direction=message.direction||'';bubble.dataset.status=message.status||'';bubble.dataset.createdAt=String(message.created_at_epoch||0);
@@ -381,7 +389,7 @@ header('X-Robots-Tag: noindex, nofollow');
       else {var body=node('div','',message.text);body.style.whiteSpace='pre-wrap';bubble.appendChild(body);}
       bubble.appendChild(node('time','',(message.time_label||'')+' · '+(statusNames[message.status]||message.status)));fragment.appendChild(bubble);
     });
-    stream.replaceChildren(fragment);enhanceStickerVideos(stream);if(nearBottom||!stream.dataset.initialized)stream.scrollTop=stream.scrollHeight;stream.dataset.initialized='1';
+    stream.replaceChildren(fragment);enhanceStickerVideos(stream);if(shouldFollow)scheduleScrollToLatest();stream.dataset.initialized='1';
   }
   var mediaDialog=document.querySelector('[data-media-modal]'),mediaContent=mediaDialog&&mediaDialog.querySelector('[data-media-modal-content]');
   function clearMediaDialog(){if(!mediaContent)return;mediaContent.querySelectorAll('video').forEach(function(video){video.pause();video.removeAttribute('src');video.load();});mediaContent.replaceChildren();}
@@ -399,7 +407,7 @@ header('X-Robots-Tag: noindex, nofollow');
       if(new URL(response.url).pathname==='/entrar'){window.location.assign(response.url);return;}
       if(!response.ok)throw new Error('HTTP '+response.status);
       var data=await response.json();
-      if(!selectedWa){var incoming=data.conversations.find(function(row){return row.direction==='inbound'&&!seenMessages.has(row.message_id);});if(incoming){playIncomingBell();window.setTimeout(function(){window.location.assign(urlFor(incoming.wa_id));},450);return;}}
+      if(!selectedWa){var incoming=data.conversations.find(function(row){return row.direction==='inbound'&&!seenMessages.has(row.message_id);});if(incoming)playIncomingBell();}
       data.conversations.forEach(function(row){seenMessages.add(row.message_id);});
       var nextConversations=JSON.stringify(data.conversations);if(nextConversations!==conversationSignature){renderConversations(data.conversations);conversationSignature=nextConversations;}
       if(selectedWa&&data.selected_wa_id===selectedWa&&data.contact&&stream){var headerAvatar=document.querySelector('.chathead .avatar');if(headerAvatar)setAvatar(headerAvatar,data.contact.display_name||selectedWa,data.contact.has_photo,selectedWa,data.contact.photo_version);var nextMessages=JSON.stringify(data.messages);updateTrackedDelivery(data.messages);if(nextMessages!==messageSignature){rememberMessages(data.messages);renderMessages(data.messages);messageSignature=nextMessages;}
@@ -418,7 +426,7 @@ header('X-Robots-Tag: noindex, nofollow');
   if(fileInput&&fileName)fileInput.addEventListener('change',function(){syncAttachmentBadge();clearSendError();});
   if(emojiToggle&&emojiPicker){emojiToggle.addEventListener('click',function(){var open=emojiPicker.hidden;emojiPicker.hidden=!open;emojiToggle.setAttribute('aria-expanded',String(open));});emojiPicker.addEventListener('click',function(event){var button=event.target.closest('[data-emoji]');if(!button||!composerText)return;var emoji=button.dataset.emoji,start=composerText.selectionStart,end=composerText.selectionEnd;composerText.setRangeText(emoji,start,end,'end');composerText.focus();emojiPicker.hidden=true;emojiToggle.setAttribute('aria-expanded','false');});document.addEventListener('pointerdown',function(event){if(!composer.contains(event.target)){emojiPicker.hidden=true;emojiToggle.setAttribute('aria-expanded','false');}});}
   if(composerText){composerText.addEventListener('input',clearSendError);composerText.addEventListener('keydown',function(event){if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();var submitButton=composer.querySelector('button[type="submit"]');if(!submitButton||!submitButton.disabled){if(composer.requestSubmit)composer.requestSubmit();}}});}
-  if(stream)stream.scrollTop=stream.scrollHeight;
+  if(stream){scheduleScrollToLatest();window.setTimeout(scheduleScrollToLatest,80);window.setTimeout(scheduleScrollToLatest,320);}
   if(composer)composer.addEventListener('submit',async function(event){
     event.preventDefault();if(sending||!sendButton||sendButton.disabled)return;sending=true;trackedDeliveryMessageId='';setSendButtonState('pending','Enviando mensagem à Meta…');
     try{
