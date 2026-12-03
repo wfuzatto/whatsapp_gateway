@@ -3,29 +3,39 @@ declare(strict_types=1);
 require_once __DIR__ . '/whatsapp_bootstrap.php';
 require_once __DIR__ . '/whatsapp_Fcm.php';
 require_once __DIR__ . '/whatsapp_Rules.php';
+require_once __DIR__ . '/whatsapp_TenantMetaApp.php';
 
 final class Webhook {
     public static function verifySubscription(array $query): string {
         $mode = $query['hub_mode'] ?? $query['hub.mode'] ?? '';
         $token = $query['hub_verify_token'] ?? $query['hub.verify_token'] ?? '';
         $challenge = $query['hub_challenge'] ?? $query['hub.challenge'] ?? '';
-        $expected = config('META_VERIFY_TOKEN');
-        if ($mode !== 'subscribe' || $expected === '' || !is_string($token) ||
-            !hash_equals($expected, $token) || !is_string($challenge))
+        if ($mode !== 'subscribe' || !is_string($token) ||
+            !WhatsAppTenantMetaApp::verifyTokenMatches($token) || !is_string($challenge))
             throw new HttpError('Webhook verification failed', 403);
         return $challenge;
     }
-    public static function validSignature(string $raw, string $signature): bool {
-        $secret = config('META_APP_SECRET');
-        if ($secret === '' || !preg_match('/^sha256=[0-9a-f]{64}$/D', $signature)) return false;
-        return hash_equals('sha256=' . hash_hmac('sha256', $raw, $secret), $signature);
+    public static function validSignature(string $raw, string $signature,array $wabaIds=[]): bool {
+        if(!preg_match('/^sha256=[0-9a-f]{64}$/D',$signature))return false;
+        // Mantém a assinatura do helper legado usada por verificações internas;
+        // eventos recebidos sempre precisam trazer WABA IDs (ver receive()).
+        $config=$wabaIds?WhatsAppTenantMetaApp::forWebhookWabas($wabaIds):null;
+        $secret=$config?(string)($config['app_secret']??''):config('META_APP_SECRET');
+        if($secret==='')return false;
+        return hash_equals('sha256='.hash_hmac('sha256',$raw,$secret),$signature);
     }
     public static function receive(string $raw, string $signature): array {
-        if (!self::validSignature($raw, $signature)) throw new HttpError('Invalid webhook signature', 403);
         try { $body = json_decode($raw, true, 64, JSON_THROW_ON_ERROR); }
         catch (JsonException $e) { throw new HttpError('Invalid webhook JSON'); }
         if (!is_array($body) || ($body['object'] ?? '') !== 'whatsapp_business_account' ||
             !isset($body['entry']) || !is_array($body['entry'])) throw new HttpError('Unexpected webhook object');
+        $wabaIds=[];
+        foreach($body['entry'] as $entry)if(is_array($entry)){
+            $entryId=$entry['id']??null;
+            if(is_string($entryId)||is_int($entryId))$wabaIds[]=(string)$entryId;
+        }
+        if(!$wabaIds||!self::validSignature($raw,$signature,$wabaIds))
+            throw new HttpError('Invalid webhook signature',403);
         $pdo = db();
         $saved = 0;
         $pushJobIds=[];
@@ -126,3 +136,4 @@ final class Webhook {
         }
     }
 }
+
