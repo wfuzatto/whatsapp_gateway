@@ -233,11 +233,15 @@ CREATE TABLE whatsapp_conversations (
   status ENUM('open','closed') NOT NULL DEFAULT 'open',
   closed_at DATETIME DEFAULT NULL,
   last_read_at DATETIME DEFAULT NULL,
+  archived_at DATETIME DEFAULT NULL,
+  pinned_at DATETIME(6) DEFAULT NULL,
+  manual_unread TINYINT(1) NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_conversation (account_id,wa_id),
   UNIQUE KEY uq_tenant_conversation (tenant_id,id),
   INDEX idx_conversation_tenant_status (tenant_id,status,updated_at),
+  INDEX idx_conversation_tenant_flags (tenant_id,account_id,archived_at,pinned_at),
   FOREIGN KEY (tenant_id,account_id) REFERENCES whatsapp_accounts(tenant_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE whatsapp_quick_replies (
