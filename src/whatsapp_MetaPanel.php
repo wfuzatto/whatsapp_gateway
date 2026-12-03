@@ -21,6 +21,7 @@ final class WhatsAppMetaPanel {
         return match($action){
             'connect'=>'conectar',
             'delete_account','check'=>'conexoes',
+            'check_subscription'=>'webhooks',
             'submit'=>'templates',
             'subscribe'=>'webhooks',
             'key_create','key_revoke'=>'api',
@@ -435,6 +436,28 @@ final class WhatsAppMetaPanel {
         audit((int)$a['id'],'meta.webhook.subscribe',['waba_id'=>$a['waba_id']]);
         self::flash('Solicitação de inscrição no webhook enviada à Meta. Confira no painel da Meta.');
     }
+    private static function checkSubscription(array $user,array $post): never {
+        self::active($user);
+        $a=self::account((int)$user['tenant_id'],self::accountId($post));
+        $result=Graph::call($a,'GET',$a['waba_id'].'/subscribed_apps');
+        $expected=config('META_APP_ID');
+        $appIds=[];
+        foreach(($result['data']??[]) as $item) {
+            if(!is_array($item))continue;
+            $app=$item['whatsapp_business_api_data']??[];
+            $appId=is_array($app)?($app['id']??null):null;
+            if(!is_string($appId)&&!is_int($appId))$appId=$item['id']??null;
+            if((is_string($appId)||is_int($appId))&&preg_match('/^[0-9]{1,40}$/D',(string)$appId))
+                $appIds[]=(string)$appId;
+        }
+        $appIds=array_values(array_unique($appIds));
+        if($expected!==''&&in_array($expected,$appIds,true))
+            self::flash('Confirmado: esta WABA está inscrita no App ID configurado no servidor ('.$expected.'). Se mensagens ainda não chegam, confira se o App Secret do servidor corresponde a esse mesmo app.');
+        elseif($appIds)
+            self::flash('A WABA está inscrita em outro App ID ('.implode(', ',$appIds).'), diferente do app configurado no servidor ('.($expected!==''?$expected:'não configurado').'). Use o token de acesso emitido pelo app da plataforma e inscreva novamente.','error');
+        else
+            self::flash('A Meta não retornou um App ID inscrito para esta WABA. Inscreva o app da plataforma e tente novamente.','error');
+    }
     private static function createKey(array $user,array $post): never {
         self::active($user);
         $name=self::field($post,'key_name',100);
@@ -535,6 +558,7 @@ final class WhatsAppMetaPanel {
                     case 'submit':self::submitTemplate($user,$_POST);
                     case 'check':self::statusCheck($user,$_POST);
                     case 'subscribe':self::subscribe($user,$_POST);
+                    case 'check_subscription':self::checkSubscription($user,$_POST);
                     case 'key_create':self::createKey($user,$_POST);
                     case 'key_revoke':self::revokeKey($user,$_POST);
                     default:throw new HttpError('Ação desconhecida.',422);
