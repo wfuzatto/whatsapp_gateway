@@ -17,6 +17,14 @@ CREATE TABLE whatsapp_wabas (
   UNIQUE KEY uq_tenant_waba (tenant_id,waba_id),
   FOREIGN KEY (tenant_id) REFERENCES whatsapp_tenants(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE whatsapp_tenant_meta_apps (
+  tenant_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+  app_id VARCHAR(40) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  app_secret_box TEXT DEFAULT NULL,
+  verify_token_box TEXT DEFAULT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (tenant_id) REFERENCES whatsapp_tenants(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE whatsapp_accounts (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   tenant_id BIGINT UNSIGNED NOT NULL,
