@@ -224,49 +224,35 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 <p class="help">Configure os webhooks para que mensagens recebidas, entregas e mudanças de status dos templates cheguem ao gateway.</p>
 <label style="font-size:.82rem;font-weight:750">URL pública de callback
 <input readonly value="https://zapapi.inf.br/webhooks/meta" onclick="this.select()"></label>
-<p class="help" style="margin-top:10px">Na Meta, configure e valide essa URL no <strong>app compartilhado da plataforma</strong>. Os campos globais são administrados separadamente; os IDs e o token de acesso abaixo pertencem a cada WABA/número.</p>
-<div class="aside" style="margin-top:12px"><strong>Campos globais do aplicativo Meta</strong>
-<div class="twocol" style="margin-top:8px">
-<label>Meta App ID<input readonly value="<?=metaE(config('META_APP_ID')?:'Não configurado')?>"></label>
-<label>App Secret<input type="password" readonly value="<?=config('META_APP_SECRET')!==''?'************':''?>" placeholder="<?=config('META_APP_SECRET')!==''?'Configurado no servidor':'Pendente no servidor'?>"></label>
-<div>
-<?php if($canEditGlobalWebhookToken): ?>
-<form method="post" action="/admin/meta" autocomplete="off">
-<input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="meta_app_id" value="<?=metaE($globalMetaSettings['app_id'])?>"><input type="hidden" name="return_to" value="meta_webhooks">
-<label for="metaWebhookVerifyToken">Token de verificação</label>
-<div style="display:flex;gap:8px;align-items:center">
-<input id="metaWebhookVerifyToken" type="password" name="meta_verify_token" required minlength="8" maxlength="128" pattern="[A-Za-z0-9._*~-]+" value="<?=metaE($globalMetaSettings['verify_token'])?>" autocomplete="off" style="flex:1;min-width:0">
-<button class="btn tiny light" type="button" data-webhook-token-toggle aria-controls="metaWebhookVerifyToken" aria-pressed="false">Mostrar</button>
-</div>
-<small style="display:block;margin-top:5px;color:#567065">Mostre para conferir/copiar, ou edite o valor. Use o mesmo token na Meta.</small>
-<button class="btn tiny secondary" type="submit" style="margin-top:9px">Salvar token</button>
+<p class="help" style="margin-top:10px">Cada empresa usa o próprio aplicativo Meta. Configure aqui o App ID e o App Secret deste tenant; os dados ficam isolados dos demais clientes. A URL de callback deve ser cadastrada na configuração de Webhooks do app mostrado nos seus prints.</p>
+<div class="aside" style="margin-top:12px"><strong>Aplicativo Meta deste tenant</strong>
+<form method="post" action="/painel/meta" class="form" autocomplete="off" style="margin-top:10px">
+<input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="save_tenant_meta_app">
+<label>Meta App ID
+<input name="tenant_app_id" required inputmode="numeric" pattern="[0-9]{1,40}" maxlength="40" value="<?=metaE($tenantMetaSettings['app_id'])?>" placeholder="Ex.: 1501868268424646"></label>
+<label>App Secret do tenant
+<input type="password" name="tenant_app_secret" maxlength="256" autocomplete="new-password" placeholder="<?=!empty($tenantMetaSettings['has_secret'])?'Salvo e criptografado; deixe vazio para manter':'Gere um novo na Meta e cole aqui'?>">
+<small>O segredo nunca será exibido novamente. Se foi exposto, redefina-o na Meta e salve o novo valor aqui.</small></label>
+<label>Token de verificação do webhook
+<div style="display:flex;gap:8px;align-items:center"><input id="tenantWebhookVerifyToken" type="password" name="tenant_verify_token" minlength="8" maxlength="128" pattern="[A-Za-z0-9._*~-]+" value="<?=metaE($tenantMetaSettings['verify_token'])?>" autocomplete="off" placeholder="Crie um token e use o mesmo na Meta" style="flex:1;min-width:0"><button class="btn tiny light" type="button" data-webhook-token-toggle aria-controls="tenantWebhookVerifyToken" aria-pressed="false">Mostrar</button></div>
+<small>Opcional: se vazio, continua valendo o token legado do servidor. Para isolar também esta validação, use um token próprio para este tenant.</small></label>
+<button class="btn secondary" type="submit" <?=$active?'':'disabled'?>>Salvar configuração deste tenant</button>
 </form>
-<?php else: ?>
-<label for="metaWebhookVerifyToken">Token de verificação</label>
-<div style="display:flex;gap:8px;align-items:center">
-<input id="metaWebhookVerifyToken" type="password" readonly value="" placeholder="<?=config('META_VERIFY_TOKEN')!==''?'Disponível para superadministrador':'Pendente no servidor'?>" style="flex:1;min-width:0">
-<a class="btn tiny light" href="/admin/meta">Ver/alterar token</a>
-</div>
-<small style="display:block;margin-top:5px;color:#567065">A visualização e alteração exigem uma sessão de superadministrador.</small>
-<?php endif; ?>
-</div>
-<label>Versão da Graph API<input readonly value="<?=metaE(config('GRAPH_VERSION','v27.0'))?>"></label>
-<label>URL base da Graph API<input readonly value="https://graph.facebook.com/"></label>
-<label>Endpoint de callback<input readonly value="https://zapapi.inf.br/webhooks/meta"></label>
-</div>
-<p style="margin:10px 0 0;font-size:.8rem;color:#567065">O App Secret nunca é exibido. O token de verificação é global e só pode ser consultado ou alterado por um superadministrador.</p>
+<?php if(!empty($tenantMetaSettings['configured'])&&!empty($tenantMetaSettings['app_id'])&&empty($tenantMetaSettings['has_secret'])): ?><div class="notice warn" style="margin-top:12px">O App ID foi salvo, mas o App Secret deste tenant ainda não foi configurado. Webhooks deste app serão recusados até salvar o segredo novo.</div><?php elseif(empty($tenantMetaSettings['configured'])): ?><div class="notice warn" style="margin-top:12px">Ainda não há um App ID próprio salvo para esta empresa.</div><?php endif; ?>
+<p style="margin:10px 0 0;font-size:.8rem;color:#567065">Versão da Graph API: <?=metaE(config('GRAPH_VERSION','v27.0'))?> · Callback: <span class="mono">https://zapapi.inf.br/webhooks/meta</span></p>
 </div>
 <div class="aside"><b>Eventos recomendados</b><p class="mono" style="margin:10px 0">messages<br>message_template_status_update<br>message_template_quality_update<br>template_category_update</p><span style="font-size:.78rem;color:#567065">A disponibilidade exata depende das permissões do seu aplicativo e dos campos atuais da Meta.</span></div>
 <?php if($accounts): ?><form method="post" action="/painel/meta" style="margin-top:16px" class="form">
 <input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="subscribe">
-<label>WABA para inscrição <select name="account_id"><?php foreach($accounts as $a): ?><option value="<?=metaE($a['id'])?>"><?=metaE($a['name'].' · '.$a['waba_id'])?></option><?php endforeach; ?></select></label>
+<label>WABA para inscrição <select name="account_id"><?php foreach($accounts as $a): ?><option value="<?=metaE($a['id'])?>" <?=$current && (int)$a['id']===(int)$current['id']?'selected':''?>><?=metaE($a['name'].' · '.$a['waba_id'])?></option><?php endforeach; ?></select></label>
 <button class="btn secondary" type="submit" <?=$active?'':'disabled'?>>Solicitar inscrição do app no WABA</button></form><?php endif; ?>
 <?php if($accounts): ?><form method="post" action="/painel/meta" style="margin-top:8px" class="form">
 <input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="check_subscription">
-<label>WABA para verificar <select name="account_id"><?php foreach($accounts as $a): ?><option value="<?=metaE($a['id'])?>" <?=$selected && (int)$a['id']===(int)$selected['id']?'selected':''?>><?=metaE($a['name'].' · '.$a['waba_id'])?></option><?php endforeach; ?></select></label>
+<label>WABA para verificar <select name="account_id"><?php foreach($accounts as $a): ?><option value="<?=metaE($a['id'])?>" <?=$current && (int)$a['id']===(int)$current['id']?'selected':''?>><?=metaE($a['name'].' · '.$a['waba_id'])?></option><?php endforeach; ?></select></label>
 <button class="btn light" type="submit" <?=$active?'':'disabled'?>>Verificar App ID inscrito</button></form><?php endif; ?>
-<div class="notice warn" style="margin-top:16px;margin-bottom:0">Assine o WABA no mesmo aplicativo cujo App Secret está configurado no servidor. Tokens emitidos por outro aplicativo podem gerar uma assinatura diferente e os eventos serão recusados.</div>
+<div class="notice warn" style="margin-top:16px;margin-bottom:0">A inscrição do WABA, o App ID e o App Secret precisam pertencer ao mesmo aplicativo deste tenant.</div>
 </section>
+
 <section class="box" id="api" data-meta-section-panel="api" <?=$activeSection==='api'?'':'hidden'?>><h2>6. Chaves de API do seu tenant</h2>
 <p class="help">O token inicial da ZapAPI é criado automaticamente no cadastro. Consulte ou copie seu token abaixo; ele pertence exclusivamente à sua empresa. Para integrações adicionais, gere tokens limitados a um número e selecione apenas as permissões necessárias.</p>
 <?php if($initialApiToken): ?>
