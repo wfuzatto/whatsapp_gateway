@@ -98,7 +98,7 @@ final class Rules {
             strtotime($contact['last_inbound_at'] . ' UTC') < time() - 86400)
             throw new HttpError('Customer service window expired; use an approved template with consent', 422);
     }
-    public static function storeOutgoing(array $account, array $data, array $result,?array $templateDefinition=null): void {
+    public static function storeOutgoing(array $account, array $data, array $result,?array $templateDefinition=null): int {
         self::ensureStatusEventSchema();
         $waId = $result['messages'][0]['id'] ?? null;
         if ($waId !== null && !is_string($waId)) $waId = null;
@@ -125,10 +125,22 @@ final class Rules {
             }
             if(empty($storedData['display_text']))$storedData['_display_text_lookup_attempted']=true;
         }
-        $s = db()->prepare('INSERT IGNORE INTO whatsapp_messages(tenant_id,account_id,wa_id,direction,whatsapp_id,message_type,status,payload,meta_response)
+        $pdo=db();
+        $s = $pdo->prepare('INSERT IGNORE INTO whatsapp_messages(tenant_id,account_id,wa_id,direction,whatsapp_id,message_type,status,payload,meta_response)
                             VALUES (?,?,?,"outbound",?,? ,"accepted",?,?)');
         $s->execute([$account['tenant_id'],$account['id'],$data['to'],$waId,$data['type'],jsonString($storedData),jsonString($result)]);
-        if(is_string($waId)&&$waId!=='')self::reconcileMessageStatuses(db(),(int)$account['tenant_id'],(int)$account['id'],(string)$data['to']);
+        $localId=$s->rowCount()===1?(int)$pdo->lastInsertId():0;
+        if($localId<1&&is_string($waId)&&$waId!==''){
+            $lookup=$pdo->prepare("SELECT id FROM whatsapp_messages
+                WHERE tenant_id=? AND account_id=? AND wa_id=? AND direction='outbound' AND whatsapp_id=?
+                ORDER BY id DESC LIMIT 1");
+            $lookup->execute([$account['tenant_id'],$account['id'],$data['to'],$waId]);
+            $localId=(int)($lookup->fetchColumn()?:0);
+        }
+        if($localId<1)throw new RuntimeException('Outgoing message was not persisted');
+        if(is_string($waId)&&$waId!=='')
+            self::reconcileMessageStatuses($pdo,(int)$account['tenant_id'],(int)$account['id'],(string)$data['to']);
+        return $localId;
     }
 
     public static function renderTemplateText(array $definition,array $message): string {

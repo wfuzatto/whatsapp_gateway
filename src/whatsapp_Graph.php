@@ -16,7 +16,17 @@ final class Graph {
         if (!preg_match('~^[0-9a-zA-Z_./-]+$~D', $path) || str_contains($path, '..') || str_starts_with($path, '/'))
             throw new HttpError('Invalid Graph path');
         if (!in_array($method, ['GET', 'POST', 'DELETE'], true)) throw new HttpError('Method unsupported', 405);
-        $url = 'https://graph.facebook.com/' . $version . '/' . $path;
+        $base='https://graph.facebook.com';
+        // Test harnesses may point Graph requests at a local HTTP fixture. This
+        // override is unavailable outside APP_ENV=test and accepts loopback only.
+        $testBase=config('GRAPH_API_BASE_URL');
+        if(config('APP_ENV')==='test'&&$testBase!==''){
+            $testBase=rtrim($testBase,'/');
+            if(!preg_match('~^http://(?:127\.0\.0\.1|localhost):[0-9]{1,5}$~D',$testBase))
+                throw new RuntimeException('Invalid local Graph test endpoint');
+            $base=$testBase;
+        }
+        $url = $base . '/' . $version . '/' . $path;
         if ($query) $url .= '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
         $ch = curl_init($url);
         if ($ch === false) throw new RuntimeException('Cannot initialize cURL');

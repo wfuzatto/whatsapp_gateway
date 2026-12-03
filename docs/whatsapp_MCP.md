@@ -79,7 +79,7 @@ O MCP/API não chama o sistema externo quando chega um evento. Para atualizaçõ
 - Tokens adicionais criados no painel têm CSRF, escopo explícito, número único, expiração e exibição única. O token inicial automático tem escopos padrão e é restrito ao tenant.
 - `mcp:connect` é obrigatório e não é concedido a chaves legadas. Ferramentas também exigem o próprio escopo.
 - Validação de `Origin` não confia no `Host` enviado pelo cliente. Configure as origens HTTPS confiáveis em `MCP_ALLOWED_ORIGINS`; clientes sem Origin são tratados como chamadas de máquina.
-- TLS obrigatório pelo front controller, limites de corpo e rate limit por credencial: 120 chamadas/minuto, incluindo no máximo 30 escritas/minuto.
+- TLS obrigatório pelo front controller, limites de corpo e rate limit por credencial: até 1.000.000 de chamadas autenticadas por minuto na API REST e no MCP, com no máximo 30 escritas por minuto.
 - A API nunca retorna o token Meta. Leituras e jobs são sempre filtrados pelo tenant e pela conta vinculada.
 - Revogue tokens antigos no painel. Tokens legados não expiram e conservam acesso REST amplo para compatibilidade até serem revogados.
 

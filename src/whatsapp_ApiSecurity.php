@@ -4,6 +4,8 @@ require_once __DIR__.'/whatsapp_bootstrap.php';
 
 /** Scoped machine credentials for REST and MCP integrations. */
 final class WhatsAppApiSecurity {
+    public const REQUEST_LIMIT_PER_MINUTE = 1_000_000;
+
     public const SCOPES = [
         'tenant:read','accounts:read','conversations:read','conversations:mark_read',
         'messages:read','messages:send','messages:read_receipt','templates:read','templates:manage',
@@ -177,7 +179,7 @@ final class WhatsAppApiSecurity {
             db()->prepare('UPDATE whatsapp_api_tokens SET last_used_at=UTC_TIMESTAMP() WHERE id=?')
                 ->execute([$context['credential_id']]);
         }
-        self::rateLimit($context,'request',120);
+        self::rateLimit($context,'request',self::REQUEST_LIMIT_PER_MINUTE);
         return $context;
     }
 
