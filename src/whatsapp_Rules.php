@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/whatsapp_bootstrap.php';
+require_once __DIR__ . '/whatsapp_Graph.php';
 
 final class Rules {
     public static function ensureStatusEventSchema(?PDO $pdo=null): void {
@@ -97,13 +98,75 @@ final class Rules {
             strtotime($contact['last_inbound_at'] . ' UTC') < time() - 86400)
             throw new HttpError('Customer service window expired; use an approved template with consent', 422);
     }
-    public static function storeOutgoing(array $account, array $data, array $result): void {
+    public static function storeOutgoing(array $account, array $data, array $result,?array $templateDefinition=null): void {
         self::ensureStatusEventSchema();
         $waId = $result['messages'][0]['id'] ?? null;
         if ($waId !== null && !is_string($waId)) $waId = null;
+        $storedData=$data;
+        if(($data['type']??'')==='template') {
+            $template=$data['template']??[];
+            $name=is_array($template)?(string)($template['name']??''):'';
+            $language=is_array($template)&&is_array($template['language']??null)?(string)($template['language']['code']??''):'';
+            if(!$templateDefinition&&$name!==''&&$language!=='') {
+                try {
+                    $lookup=Graph::call($account,'GET',$account['waba_id'].'/message_templates',null,[
+                        'name'=>$name,'limit'=>100,'fields'=>'name,language,components'
+                    ]);
+                    foreach(($lookup['data']??[]) as $candidate)
+                        if(is_array($candidate)&&($candidate['name']??'')===$name&&($candidate['language']??'')===$language){
+                            $templateDefinition=$candidate;break;
+                        }
+                } catch(Throwable $e) {error_log('WhatsApp template display lookup: '.get_class($e));}
+            }
+            if(is_array($templateDefinition)&&($templateDefinition['name']??'')===$name&&
+                ($templateDefinition['language']??'')===$language) {
+                $displayText=self::renderTemplateText($templateDefinition,$data);
+                if($displayText!=='')$storedData['display_text']=$displayText;
+            }
+        }
         $s = db()->prepare('INSERT IGNORE INTO whatsapp_messages(tenant_id,account_id,wa_id,direction,whatsapp_id,message_type,status,payload,meta_response)
-                            VALUES (?,?,?,"outbound",?,?,"accepted",?,?)');
-        $s->execute([$account['tenant_id'],$account['id'],$data['to'],$waId,$data['type'],jsonString($data),jsonString($result)]);
+                            VALUES (?,?,?,"outbound",?,? ,"accepted",?,?)');
+        $s->execute([$account['tenant_id'],$account['id'],$data['to'],$waId,$data['type'],jsonString($storedData),jsonString($result)]);
         if(is_string($waId)&&$waId!=='')self::reconcileMessageStatuses(db(),(int)$account['tenant_id'],(int)$account['id'],(string)$data['to']);
     }
+
+    public static function renderTemplateText(array $definition,array $message): string {
+        $messageTemplate=is_array($message['template']??null)?$message['template']:[];
+        $parameters=[];
+        foreach(($messageTemplate['components']??[]) as $component) {
+            if(!is_array($component))continue;
+            $type=strtolower((string)($component['type']??''));
+            if(in_array($type,['header','body','footer'],true))
+                $parameters[$type]=is_array($component['parameters']??null)?$component['parameters']:[];
+        }
+        $render=static function(string $text,string $type) use($parameters): string {
+            $values=$parameters[strtolower($type)]??[];$index=0;
+            $rendered=preg_replace_callback('/\{\{\s*[^{}]+\s*\}\}/u',static function(array $match) use(&$index,$values): string {
+                $parameter=$values[$index++]??null;
+                if(!is_array($parameter))return $match[0];
+                $kind=strtolower((string)($parameter['type']??''));
+                $value=match($kind){
+                    'text'=>(string)($parameter['text']??''),
+                    'currency'=>(string)($parameter['currency']['fallback_value']??''),
+                    'date_time'=>(string)($parameter['date_time']['fallback_value']??''),
+                    default=>''
+                };
+                return $value!==''?$value:$match[0];
+            },$text);
+            return is_string($rendered)?$rendered:$text;
+        };
+        $lines=[];
+        foreach(($definition['components']??[]) as $component) {
+            if(!is_array($component))continue;
+            $type=strtoupper((string)($component['type']??''));
+            if(!in_array($type,['HEADER','BODY','FOOTER'],true))continue;
+            if($type==='HEADER'&&strtoupper((string)($component['format']??'TEXT'))!=='TEXT')continue;
+            $text=trim((string)($component['text']??''));
+            if($text==='')continue;
+            $line=trim($render($text,strtolower($type)));
+            if($line!=='')$lines[]=$line;
+        }
+        return implode("\n",$lines);
+    }
 }
+

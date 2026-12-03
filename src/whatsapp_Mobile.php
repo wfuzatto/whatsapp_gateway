@@ -426,7 +426,7 @@ final class WhatsAppMobile {
         $payload=Rules::normaliseMessage(['to'=>$phone,'type'=>'template','template'=>$template]);
         Rules::ensureConsentAndWindow($account,$payload);
         $result=Graph::call($account,'POST',$account['phone_number_id'].'/messages',$payload);
-        Rules::storeOutgoing($account,$payload,$result);
+        Rules::storeOutgoing($account,$payload,$result,$selected);
         audit((int)$account['id'],'mobile.template.sent',['name'=>$name,'to'=>$phone]);
         response(200,['id'=>(string)($result['messages'][0]['id']??''),'status'=>'accepted']);
     }
@@ -508,3 +508,4 @@ final class WhatsAppMobile {
         throw new HttpError('Endpoint móvel não encontrado.',404);
     }
 }
+

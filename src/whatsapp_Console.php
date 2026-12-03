@@ -243,21 +243,60 @@ final class WhatsAppConsole {
         unset($row);
         return $rows;
     }
-    private static function messagePreview(string $raw,string $type): string {
+    private static function messageText(string $raw,string $type): string {
         $payload=json_decode($raw,true);if(!is_array($payload))return ucfirst($type);
         $typed=is_array($payload[$type]??null)?$payload[$type]:[];
-        $text=$payload['text']['body']??$typed['caption']??$payload['template']['name']??$payload['button']['text']??
+        $text=$payload['display_text']??$payload['text']['body']??$typed['caption']??$payload['template']['name']??$payload['button']['text']??
             $payload['interactive']['button_reply']['title']??$payload['interactive']['list_reply']['title']??null;
-        if(is_string($text)&&$text!=='')return substr($text,0,180);
+        if(is_string($text)&&$text!=='')return $text;
         return match($type){'image'=>'Imagem','video'=>'Vídeo','audio'=>'Áudio','document'=>'Documento','sticker'=>'Figurinha',default=>'Mensagem '.ucfirst($type)};
+    }
+    private static function messagePreview(string $raw,string $type): string {
+        return substr(self::messageText($raw,$type),0,180);
+    }
+    private static function templateDefinition(array $account,string $name,string $language): ?array {
+        $result=Graph::call($account,'GET',$account['waba_id'].'/message_templates',null,[
+            'name'=>$name,'limit'=>100,'fields'=>'name,language,components'
+        ]);
+        foreach(($result['data']??[]) as $definition) {
+            if(!is_array($definition)||($definition['name']??'')!==$name||($definition['language']??'')!==$language)continue;
+            return $definition;
+        }
+        return null;
     }
     private static function messages(int $tenantId,int $accountId,string $waId): array {
         $s=db()->prepare('SELECT id,direction,message_type,status,payload,created_at FROM whatsapp_messages
             WHERE tenant_id=? AND account_id=? AND wa_id=? ORDER BY id DESC LIMIT 100');
         $s->execute([$tenantId,$accountId,$waId]);$rows=array_reverse($s->fetchAll());
+        $templateCache=[];$lookupAccount=null;$accountLoaded=false;
         foreach($rows as &$row) {
             $payload=json_decode((string)$row['payload'],true);if(!is_array($payload))$payload=[];
-            $row['text']=self::messagePreview((string)$row['payload'],(string)$row['message_type']);
+            $type=(string)$row['message_type'];$text='';
+            if($type==='template') {
+                $text=is_string($payload['display_text']??null)?trim($payload['display_text']):'';
+                if($text==='') {
+                    $template=$payload['template']??[];
+                    $name=is_array($template)?(string)($template['name']??''):'';
+                    $language=is_array($template)&&is_array($template['language']??null)?(string)($template['language']['code']??''):'';
+                    $cacheKey=$name."\0".$language;
+                    if($name!==''&&$language!==''&&!array_key_exists($cacheKey,$templateCache)) {
+                        try {
+                            if(!$accountLoaded){$lookupAccount=self::account($tenantId,$accountId);$accountLoaded=true;}
+                            $templateCache[$cacheKey]=$lookupAccount?self::templateDefinition($lookupAccount,$name,$language):null;
+                        } catch(Throwable $e) {$templateCache[$cacheKey]=null;}
+                    }
+                    $definition=$templateCache[$cacheKey]??null;
+                    $text=is_array($definition)?trim(Rules::renderTemplateText($definition,$payload)):'';
+                    if($text!=='') {
+                        $payload['display_text']=$text;
+                        $serialized=jsonString($payload);
+                        $cache=db()->prepare('UPDATE whatsapp_messages SET payload=? WHERE tenant_id=? AND account_id=? AND wa_id=? AND id=? AND message_type="template"');
+                        $cache->execute([$serialized,$tenantId,$accountId,$waId,$row['id']]);
+                        $row['payload']=$serialized;
+                    }
+                }
+            }
+            $row['text']=$text!==''?$text:self::messageText((string)$row['payload'],$type);
             $row['media_id']=null;$type=(string)$row['message_type'];
             if(in_array($type,['image','video','audio','document','sticker'],true)) {
                 $id=$payload[$type]['id']??null;if(is_string($id)&&validId($id))$row['media_id']=$id;
@@ -481,7 +520,7 @@ final class WhatsAppConsole {
         $s->execute([$tenantId,$account['id'],$waId,$name?:null,$source]);
         Rules::ensureConsentAndWindow($account,$data);
         $result=Graph::call($account,'POST',$account['phone_number_id'].'/messages',$data);
-        Rules::storeOutgoing($account,$data,$result);
+        Rules::storeOutgoing($account,$data,$result,$template);
         db()->prepare('INSERT INTO whatsapp_conversations(tenant_id,account_id,wa_id,status)
             VALUES (?,?,?,"open") ON DUPLICATE KEY UPDATE status="open",closed_at=NULL,updated_at=UTC_TIMESTAMP()')
             ->execute([$tenantId,$account['id'],$waId]);
@@ -734,3 +773,4 @@ final class WhatsAppConsole {
         }
     }
 }
+
