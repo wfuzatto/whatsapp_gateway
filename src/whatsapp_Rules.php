@@ -123,6 +123,7 @@ final class Rules {
                 $displayText=self::renderTemplateText($templateDefinition,$data);
                 if($displayText!=='')$storedData['display_text']=$displayText;
             }
+            if(empty($storedData['display_text']))$storedData['_display_text_lookup_attempted']=true;
         }
         $s = db()->prepare('INSERT IGNORE INTO whatsapp_messages(tenant_id,account_id,wa_id,direction,whatsapp_id,message_type,status,payload,meta_response)
                             VALUES (?,?,?,"outbound",?,? ,"accepted",?,?)');
@@ -169,4 +170,5 @@ final class Rules {
         return implode("\n",$lines);
     }
 }
+
 
