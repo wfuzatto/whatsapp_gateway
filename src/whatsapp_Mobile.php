@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/whatsapp_bootstrap.php';
 require_once __DIR__.'/whatsapp_Graph.php';
+require_once __DIR__.'/whatsapp_MediaStore.php';
 require_once __DIR__.'/whatsapp_Rules.php';
 require_once __DIR__.'/whatsapp_Fcm.php';
 
@@ -217,7 +218,7 @@ final class WhatsAppMobile {
         if(!validId($messageId))throw new HttpError('Mídia inválida.',422);
 
         // O app fornece o ID local da mensagem; o media ID da Meta vem do payload do tenant.
-        $s=db()->prepare('SELECT m.message_type,m.payload,a.*
+        $s=db()->prepare('SELECT m.message_type,m.payload,m.wa_id,m.whatsapp_id,a.*
             FROM whatsapp_messages m JOIN whatsapp_accounts a
               ON a.id=m.account_id AND a.tenant_id=m.tenant_id
             WHERE m.id=? AND m.tenant_id=? AND a.status="active" LIMIT 1');
@@ -234,33 +235,17 @@ final class WhatsAppMobile {
         $media=$payload[$type]??null;$mediaId=is_array($media)?($media['id']??null):null;
         if(!is_string($mediaId)||!validId($mediaId))throw new HttpError('Identificador da mídia indisponível.',404);
 
-        $meta=Graph::call($row,'GET',$mediaId);$url=(string)($meta['url']??'');$parts=parse_url($url);
-        $host=strtolower((string)($parts['host']??''));
-        if(!$parts||($parts['scheme']??'')!=='https'||!$host||
-            !($host==='lookaside.fbsbx.com'||str_ends_with($host,'.fbcdn.net')||str_ends_with($host,'.fbsbx.com')))
-            throw new HttpError('A Meta retornou uma URL de mídia inválida.',502);
-
-        $ch=curl_init($url);if($ch===false)throw new HttpError('Mídia indisponível.',502);
-        curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>10,CURLOPT_TIMEOUT=>45,
-            CURLOPT_FOLLOWLOCATION=>false,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
-            CURLOPT_HTTPHEADER=>['Authorization: Bearer '.unseal($row['token_box']),'Accept: */*'],
-            CURLOPT_MAXFILESIZE=>32*1024*1024]);
-        $bytes=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
-        $downloadMime=(string)curl_getinfo($ch,CURLINFO_CONTENT_TYPE);curl_close($ch);
-        if(!is_string($bytes)||$status<200||$status>=300||strlen($bytes)>32*1024*1024)
-            throw new HttpError('Não foi possível baixar a mídia da Meta.',502);
-
-        $metaMime=trim((string)($meta['mime_type']??''));
-        $mime=strtolower(trim(explode(';',$metaMime!==''?$metaMime:$downloadMime)[0]));
-        $allowed=['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/3gpp',
-            'audio/aac','audio/mp4','audio/mpeg','audio/amr','audio/ogg','audio/opus',
-            'application/ogg','application/pdf'];
-        if(!in_array($mime,$allowed,true))$mime='application/octet-stream';
-        header('Content-Type: '.$mime);header('Content-Length: '.strlen($bytes));
-        header('X-Content-Type-Options: nosniff');header('Cache-Control: private, max-age=86400');
+        $asset=WhatsAppMediaStore::ensureAvailable($row,(int)$ctx['tenant_id'],(string)$row['wa_id'],$mediaId,
+            is_string($row['whatsapp_id']??null)?$row['whatsapp_id']:null);
+        $file=(string)($asset['path']??'');$size=(int)($asset['file_size']??0);
+        if($file===''||!is_file($file)||$size<1)throw new HttpError('Mídia armazenada indisponível.',410);
+        $mime=(string)($asset['mime_type']??'application/octet-stream');
+        if(!preg_match('~^[a-z0-9.+-]+/[a-z0-9.+-]+$~iD',$mime))$mime='application/octet-stream';
+        header('Content-Type: '.$mime);header('Content-Length: '.$size);
+        header('X-Content-Type-Options: nosniff');header('Cache-Control: private, max-age=2592000, immutable');
         header('Vary: Authorization');header_remove('Pragma');
         header('Content-Disposition: inline; filename="whatsapp-media"');
-        echo $bytes;exit;
+        readfile($file);exit;
     }
     private static function messages(array $ctx,string $id): never {
         [$account,$phone]=self::conversation($ctx,$id);
