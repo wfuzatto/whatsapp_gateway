@@ -261,6 +261,10 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 <input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="subscribe">
 <label>WABA para inscrição <select name="account_id"><?php foreach($accounts as $a): ?><option value="<?=metaE($a['id'])?>"><?=metaE($a['name'].' · '.$a['waba_id'])?></option><?php endforeach; ?></select></label>
 <button class="btn secondary" type="submit" <?=$active?'':'disabled'?>>Solicitar inscrição do app no WABA</button></form><?php endif; ?>
+<?php if($accounts): ?><form method="post" action="/painel/meta" style="margin-top:8px" class="form">
+<input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="check_subscription">
+<label>WABA para verificar <select name="account_id"><?php foreach($accounts as $a): ?><option value="<?=metaE($a['id'])?>" <?=$selected && (int)$a['id']===(int)$selected['id']?'selected':''?>><?=metaE($a['name'].' · '.$a['waba_id'])?></option><?php endforeach; ?></select></label>
+<button class="btn light" type="submit" <?=$active?'':'disabled'?>>Verificar App ID inscrito</button></form><?php endif; ?>
 <div class="notice warn" style="margin-top:16px;margin-bottom:0">Assine o WABA no mesmo aplicativo cujo App Secret está configurado no servidor. Tokens emitidos por outro aplicativo podem gerar uma assinatura diferente e os eventos serão recusados.</div>
 </section>
 <section class="box" id="api" data-meta-section-panel="api" <?=$activeSection==='api'?'':'hidden'?>><h2>6. Chaves de API do seu tenant</h2>
