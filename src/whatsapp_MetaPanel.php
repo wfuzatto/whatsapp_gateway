@@ -8,6 +8,31 @@ require_once __DIR__.'/whatsapp_Graph.php';
  * Credenciais Meta NUNCA sao retornadas ao navegador depois de gravadas.
  */
 final class WhatsAppMetaPanel {
+    private const SETTINGS_SECTIONS = [
+        'conectar'=>'conectar',
+        'conexoes'=>'conexoes',
+        'templates'=>'templates',
+        'aprovacoes'=>'aprovacoes',
+        'webhooks'=>'webhooks',
+        'api'=>'api'
+    ];
+
+    private static function sectionForAction(string $action): string {
+        return match($action){
+            'connect'=>'conectar',
+            'delete_account','check'=>'conexoes',
+            'submit'=>'templates',
+            'subscribe'=>'webhooks',
+            'key_create','key_revoke'=>'api',
+            default=>'conectar'
+        };
+    }
+
+    private static function safeAccountId(mixed $value): int {
+        if(is_int($value))return $value>0?$value:0;
+        return is_string($value)&&ctype_digit($value)?(int)$value:0;
+    }
+
     private static function currentUser(): array {
         WhatsAppPortal::csrf();
         WhatsAppPortal::ensureNumberLimitSchema();
@@ -59,7 +84,14 @@ final class WhatsAppMetaPanel {
     }
     private static function flash(string $msg,string $type='success'): never {
         $_SESSION['whatsapp_meta_flash']=['message'=>$msg,'type'=>$type];
-        header('Location: /painel/meta',true,303);exit;
+        $action=(string)($_POST['action']??'');
+        $section=self::sectionForAction($action);
+        $query=['secao'=>$section];
+        if($action!=='delete_account'){
+            $accountId=self::safeAccountId($_POST['account_id']??null);
+            if($accountId>0)$query['conta']=(string)$accountId;
+        }
+        header('Location: /painel/meta?'.http_build_query($query).'#'.$section,true,303);exit;
     }
     /**
      * A Meta frequentemente retorna apenas "Invalid parameter" em error.message.
@@ -446,7 +478,11 @@ final class WhatsAppMetaPanel {
         WhatsAppApiSecurity::provisionDefaultToken($tenantId);
         $initialApiToken=WhatsAppApiSecurity::readDefaultToken($tenantId);
         $accounts=self::listAccounts($tenantId);
-        $selectedId=(int)($vars['draft']['account_id']??($_GET['conta']??0));
+        $sectionCandidate=$vars['section']??($_GET['secao']??'conectar');
+        $activeSection=is_string($sectionCandidate)&&isset(self::SETTINGS_SECTIONS[$sectionCandidate])
+            ?$sectionCandidate:'conectar';
+        $selectedId=self::safeAccountId($vars['draft']['account_id']??null);
+        if(!$selectedId)$selectedId=self::safeAccountId($vars['account_id']??($_GET['conta']??null));
         if(!$selectedId && $accounts)$selectedId=(int)$accounts[0]['id'];
         $current=null;
         foreach($accounts as $a)if((int)$a['id']===$selectedId)$current=$a;
@@ -482,6 +518,7 @@ final class WhatsAppMetaPanel {
         $canEditGlobalWebhookToken=$globalMetaSettings!==null &&
             (bool)preg_match('/^[0-9]{1,40}$/D',(string)($globalMetaSettings['app_id']??'')) &&
             !empty($globalMetaSettings['app_secret_configured']);
+        $sidebarMetaSection=$activeSection;
         if(!defined('WHATSAPP_META_PANEL_VIEW'))define('WHATSAPP_META_PANEL_VIEW',true);
         require dirname(__DIR__).'/public/whatsapp_meta_panel.php';
     }
@@ -513,19 +550,34 @@ final class WhatsAppMetaPanel {
             }
             try{
                 $user=self::currentUser();
-                self::render($user,['error'=>$e->getMessage(),'draft'=>self::draftFromPost()]);
+                self::render($user,[
+                    'error'=>$e->getMessage(),
+                    'draft'=>self::draftFromPost(),
+                    'section'=>self::sectionForAction((string)($_POST['action']??'')),
+                    'account_id'=>$_POST['account_id']??null
+                ]);
             }catch(Throwable $ignored){response($e->httpStatus,['error'=>$e->getMessage()]);}
             return true;
         }catch(MetaFailure $e){
             http_response_code(422);
             $user=self::currentUser();
-            self::render($user,['error'=>self::metaError($e)->getMessage(),'draft'=>self::draftFromPost()]);
+            self::render($user,[
+                'error'=>self::metaError($e)->getMessage(),
+                'draft'=>self::draftFromPost(),
+                'section'=>self::sectionForAction((string)($_POST['action']??'')),
+                'account_id'=>$_POST['account_id']??null
+            ]);
             return true;
         }catch(Throwable $e){
             error_log('Meta panel failure: '.get_class($e));
             http_response_code(503);
             try{$user=self::currentUser();self::render($user,
-                ['error'=>'Não foi possível concluir a operação. Verifique a conexão e tente novamente.', 'draft'=>self::draftFromPost()]);}
+                [
+                    'error'=>'Não foi possível concluir a operação. Verifique a conexão e tente novamente.',
+                    'draft'=>self::draftFromPost(),
+                    'section'=>self::sectionForAction((string)($_POST['action']??'')),
+                    'account_id'=>$_POST['account_id']??null
+                ]);}
             catch(Throwable $ignored){response(503,['error'=>'Erro interno']);}
             return true;
         }

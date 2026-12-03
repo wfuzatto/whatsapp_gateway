@@ -161,7 +161,7 @@ final class WhatsAppInstaller {
             'GRAPH_VERSION'=>$graphVersion
         ]);
         if(($post['return_to']??'')==='meta_webhooks')
-            self::redirect('/painel/meta?webhook_token_saved=1#webhooks');
+            self::redirect('/painel/meta?webhook_token_saved=1&secao=webhooks#webhooks');
         self::redirect('/admin/meta?saved=1');
     }
     private static function redirect(string $path): never {

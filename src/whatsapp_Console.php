@@ -119,7 +119,7 @@ final class WhatsAppConsole {
         return $items;
     }
     private static function approvedTemplate(array $account,string $name,string $language): array {
-        if(!preg_match('/^[a-z][a-z0-9_]{2,127}$/D',$name)||!preg_match('/^[a-z]{2,3}_[A-Z]{2}$/D',$language))
+        if(!preg_match('/^[a-z0-9][a-z0-9_]{2,127}$/D',$name)||!preg_match('/^[a-z]{2,3}_[A-Z]{2}$/D',$language))
             throw new HttpError('Template ou idioma inválido.',422);
         $items=self::metaTemplates($account);
         foreach($items as $item)if(($item['name']??'')===$name&&($item['language']??'')===$language&&($item['status']??'')==='APPROVED') {
