@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require dirname(__DIR__) . '/src/whatsapp_bootstrap.php';
 require dirname(__DIR__) . '/src/whatsapp_Graph.php';
+require dirname(__DIR__) . '/src/whatsapp_MediaStore.php';
 require dirname(__DIR__) . '/src/whatsapp_Rules.php';
 require dirname(__DIR__) . '/src/whatsapp_Webhook.php';
 require dirname(__DIR__) . '/src/whatsapp_Jobs.php';
@@ -263,6 +264,27 @@ try {
     }
     if (preg_match('~^/v1/media/([A-Za-z0-9_-]{1,255})/content$~D',$path,$m)&&$method==='GET') {
         requireApiScope($context,'media:read');
+        $mediaId=$m[1];
+        if(WhatsAppMediaStore::validMediaId($mediaId)){
+            WhatsAppMediaStore::ensureSchema();
+            $s=db()->prepare('SELECT wa_id,whatsapp_id FROM whatsapp_messages WHERE tenant_id=? AND account_id=? AND
+                (JSON_UNQUOTE(JSON_EXTRACT(payload,"$.image.id"))=? OR JSON_UNQUOTE(JSON_EXTRACT(payload,"$.video.id"))=? OR
+                 JSON_UNQUOTE(JSON_EXTRACT(payload,"$.audio.id"))=? OR JSON_UNQUOTE(JSON_EXTRACT(payload,"$.document.id"))=? OR
+                 JSON_UNQUOTE(JSON_EXTRACT(payload,"$.sticker.id"))=?) LIMIT 1');
+            $s->execute([$tenantId,$accountId,$mediaId,$mediaId,$mediaId,$mediaId,$mediaId]);
+            $message=$s->fetch();
+            if($message){
+                $asset=WhatsAppMediaStore::ensureAvailable($account,$tenantId,(string)$message['wa_id'],$mediaId,
+                    is_string($message['whatsapp_id']??null)?$message['whatsapp_id']:null);
+                $file=(string)($asset['path']??'');$size=(int)($asset['file_size']??0);
+                if($file===''||!is_file($file)||$size<1)throw new HttpError('Stored media unavailable',410);
+                header('Content-Type: '.(string)($asset['mime_type']??'application/octet-stream'));
+                header('Content-Disposition: attachment; filename="whatsapp-media"');
+                header('X-Content-Type-Options: nosniff');header('Cache-Control: private, max-age=2592000, immutable');
+                header('Vary: Authorization');header('Content-Length: '.$size);header_remove('Pragma');
+                readfile($file);exit;
+            }
+        }
         $media=Graph::downloadMedia($account,$m[1]);
         header('Content-Type: '.$media['mime_type']);
         header('Content-Disposition: attachment; filename="whatsapp-media"');
