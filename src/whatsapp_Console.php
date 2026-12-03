@@ -275,7 +275,7 @@ final class WhatsAppConsole {
             $type=(string)$row['message_type'];$text='';
             if($type==='template') {
                 $text=is_string($payload['display_text']??null)?trim($payload['display_text']):'';
-                if($text==='') {
+                if($text===''&&empty($payload['_display_text_lookup_attempted'])) {
                     $template=$payload['template']??[];
                     $name=is_array($template)?(string)($template['name']??''):'';
                     $language=is_array($template)&&is_array($template['language']??null)?(string)($template['language']['code']??''):'';
@@ -290,11 +290,11 @@ final class WhatsAppConsole {
                     $text=is_array($definition)?trim(Rules::renderTemplateText($definition,$payload)):'';
                     if($text!=='') {
                         $payload['display_text']=$text;
-                        $serialized=jsonString($payload);
-                        $cache=db()->prepare('UPDATE whatsapp_messages SET payload=? WHERE tenant_id=? AND account_id=? AND wa_id=? AND id=? AND message_type="template"');
-                        $cache->execute([$serialized,$tenantId,$accountId,$waId,$row['id']]);
-                        $row['payload']=$serialized;
-                    }
+                    } else $payload['_display_text_lookup_attempted']=true;
+                    $serialized=jsonString($payload);
+                    $cache=db()->prepare('UPDATE whatsapp_messages SET payload=? WHERE tenant_id=? AND account_id=? AND wa_id=? AND id=? AND message_type="template"');
+                    $cache->execute([$serialized,$tenantId,$accountId,$waId,$row['id']]);
+                    $row['payload']=$serialized;
                 }
             }
             $row['text']=$text!==''?$text:self::messageText((string)$row['payload'],$type);
