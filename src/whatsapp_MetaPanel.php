@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/whatsapp_Portal.php';
 require_once __DIR__.'/whatsapp_Graph.php';
+require_once __DIR__.'/whatsapp_TenantMetaApp.php';
 
 /**
  * Integracao Meta para usuario proprietario de um tenant ativo.
@@ -22,6 +23,7 @@ final class WhatsAppMetaPanel {
             'connect'=>'conectar',
             'delete_account','check'=>'conexoes',
             'check_subscription'=>'webhooks',
+            'save_tenant_meta_app'=>'webhooks',
             'submit'=>'templates',
             'subscribe'=>'webhooks',
             'key_create','key_revoke'=>'api',
@@ -440,7 +442,8 @@ final class WhatsAppMetaPanel {
         self::active($user);
         $a=self::account((int)$user['tenant_id'],self::accountId($post));
         $result=Graph::call($a,'GET',$a['waba_id'].'/subscribed_apps');
-        $expected=config('META_APP_ID');
+        $tenantApp=WhatsAppTenantMetaApp::forTenant((int)$user['tenant_id']);
+        $expected=$tenantApp['configured']?$tenantApp['app_id']:config('META_APP_ID');
         $appIds=[];
         foreach(($result['data']??[]) as $item) {
             if(!is_array($item))continue;
@@ -452,12 +455,27 @@ final class WhatsAppMetaPanel {
         }
         $appIds=array_values(array_unique($appIds));
         if($expected!==''&&in_array($expected,$appIds,true))
-            self::flash('Confirmado: esta WABA está inscrita no App ID configurado no servidor ('.$expected.'). Se mensagens ainda não chegam, confira se o App Secret do servidor corresponde a esse mesmo app.');
+            self::flash('Confirmado: esta WABA está inscrita no App ID deste tenant ('.$expected.').');
         elseif($appIds)
-            self::flash('A WABA está inscrita em outro App ID ('.implode(', ',$appIds).'), diferente do app configurado no servidor ('.($expected!==''?$expected:'não configurado').'). Use o token de acesso emitido pelo app da plataforma e inscreva novamente.','error');
+            self::flash('A WABA está inscrita em outro App ID ('.implode(', ',$appIds).'), diferente do app configurado para este tenant ('.($expected!==''?$expected:'não configurado').'). Confira o token Meta da conexão e solicite a inscrição novamente.','error');
         else
             self::flash('A Meta não retornou um App ID inscrito para esta WABA. Inscreva o app da plataforma e tente novamente.','error');
     }
+    private static function saveTenantMetaApp(array $user,array $post): never {
+        self::active($user);
+        $tenantId=(int)$user['tenant_id'];
+        $appId=self::field($post,'tenant_app_id',40);
+        $secret=self::field($post,'tenant_app_secret',256);
+        $verify=self::field($post,'tenant_verify_token',128);
+        $hadSecret=WhatsAppTenantMetaApp::forTenant($tenantId)['has_secret'];
+        WhatsAppTenantMetaApp::save($tenantId,$appId,$secret,$verify);
+        audit(null,'meta.tenant_app.updated',['app_id'=>$appId,
+            'app_secret_updated'=>$secret!=='','app_secret_previously_configured'=>$hadSecret,
+            'verify_token_updated'=>$verify!=='']);
+        self::flash($secret!==''?'Aplicativo Meta deste tenant salvo; o App Secret foi armazenado criptografado.':
+            'App ID deste tenant salvo. O App Secret existente foi mantido.');
+    }
+
     private static function createKey(array $user,array $post): never {
         self::active($user);
         $name=self::field($post,'key_name',100);
@@ -537,10 +555,7 @@ final class WhatsAppMetaPanel {
         $oneTimeKey=$_SESSION['whatsapp_meta_one_time_key']??null;
         unset($_SESSION['whatsapp_meta_one_time_key']);
         $csrf=WhatsAppPortal::csrf();
-        $globalMetaSettings=WhatsAppInstaller::currentAdminMetaSettings();
-        $canEditGlobalWebhookToken=$globalMetaSettings!==null &&
-            (bool)preg_match('/^[0-9]{1,40}$/D',(string)($globalMetaSettings['app_id']??'')) &&
-            !empty($globalMetaSettings['app_secret_configured']);
+        $tenantMetaSettings=WhatsAppTenantMetaApp::forTenant($tenantId);
         $sidebarMetaSection=$activeSection;
         if(!defined('WHATSAPP_META_PANEL_VIEW'))define('WHATSAPP_META_PANEL_VIEW',true);
         require dirname(__DIR__).'/public/whatsapp_meta_panel.php';
@@ -559,6 +574,7 @@ final class WhatsAppMetaPanel {
                     case 'check':self::statusCheck($user,$_POST);
                     case 'subscribe':self::subscribe($user,$_POST);
                     case 'check_subscription':self::checkSubscription($user,$_POST);
+                    case 'save_tenant_meta_app':self::saveTenantMetaApp($user,$_POST);
                     case 'key_create':self::createKey($user,$_POST);
                     case 'key_revoke':self::revokeKey($user,$_POST);
                     default:throw new HttpError('Ação desconhecida.',422);
