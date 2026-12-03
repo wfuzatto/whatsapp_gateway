@@ -17,7 +17,7 @@ function denied(callable $fn,string $name): void {
 $pdo=db();
 $schema=file_get_contents(dirname(__DIR__).'/database/whatsapp_schema.sql');
 preg_match_all('/CREATE TABLE whatsapp_[a-z_]+.*?ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;/s',$schema,$matches);
-ok(count($matches[0])===19,'all 19 tables named whatsapp_*');
+ok(count($matches[0])===20,'all 20 tables named whatsapp_*');
 foreach($matches[0] as $sql)$pdo->exec($sql);
 $seedAt=strpos($schema,'INSERT INTO whatsapp_plans(');
 if($seedAt===false) throw new RuntimeException('Missing plan seed data');
@@ -84,6 +84,16 @@ $s=$pdo->prepare('SELECT p.tenant_id,p.account_id,p.wa_id,p.status FROM whatsapp
 $s->execute(['wamid.test1']);$push=$s->fetch();
 ok($push&&(int)$push['tenant_id']===$a&&(int)$push['account_id']===$a1&&
     $push['wa_id']==='5511999999999'&&$push['status']==='queued','inbound message queued for tenant FCM devices');
+$mediaMessage=['id'=>'wamid.media-test','type'=>'image','image'=>['id'=>'metaMediaTest1']];
+$mediaAssetId=WhatsAppMediaStore::enqueueFromWebhook($pdo,$a,$a1,'5511999999999',$mediaMessage);
+$mediaAssetDuplicate=WhatsAppMediaStore::enqueueFromWebhook($pdo,$a,$a1,'5511999999999',$mediaMessage);
+ok($mediaAssetId!==null&&$mediaAssetId>0&&$mediaAssetDuplicate===$mediaAssetId,'inbound media cache enqueue is idempotent');
+$s=$pdo->prepare('SELECT tenant_id,account_id,wa_id,status FROM whatsapp_media_assets WHERE id=?');
+$s->execute([$mediaAssetId]);$mediaAsset=$s->fetch();
+ok($mediaAsset&&(int)$mediaAsset['tenant_id']===$a&&(int)$mediaAsset['account_id']===$a1&&
+    $mediaAsset['wa_id']==='5511999999999'&&$mediaAsset['status']==='pending','media cache asset is tenant scoped and queued');
+$mediaForB=WhatsAppMediaStore::enqueueFromWebhook($pdo,$b,$b1,'5511999999999',$mediaMessage);
+ok($mediaForB!==null&&$mediaForB!==$mediaAssetId,'same media ID stays isolated between tenants');
 try{$pdo->prepare('INSERT INTO whatsapp_contacts(tenant_id,account_id,wa_id) VALUES (?,?,?)')
     ->execute([$b,$a1,'5511988877766']);throw new RuntimeException('Cross-tenant write allowed');}
 catch(PDOException $e){ok($e->getCode()==='23000','cross-tenant FK rejected');}
