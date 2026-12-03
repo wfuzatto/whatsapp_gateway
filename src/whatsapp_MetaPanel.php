@@ -469,9 +469,10 @@ final class WhatsAppMetaPanel {
         $verify=self::field($post,'tenant_verify_token',128);
         $hadSecret=WhatsAppTenantMetaApp::forTenant($tenantId)['has_secret'];
         WhatsAppTenantMetaApp::save($tenantId,$appId,$secret,$verify);
-        audit(null,'meta.tenant_app.updated',['app_id'=>$appId,
-            'app_secret_updated'=>$secret!=='','app_secret_previously_configured'=>$hadSecret,
-            'verify_token_updated'=>$verify!=='']);
+        $details=jsonString(['app_id'=>$appId,'app_secret_updated'=>$secret!=='',
+            'app_secret_previously_configured'=>$hadSecret,'verify_token_updated'=>$verify!=='']);
+        db()->prepare('INSERT INTO whatsapp_audit_logs(tenant_id,account_id,action,details)
+            VALUES (?,NULL,"meta.tenant_app.updated",?)')->execute([$tenantId,$details]);
         self::flash($secret!==''?'Aplicativo Meta deste tenant salvo; o App Secret foi armazenado criptografado.':
             'App ID deste tenant salvo. O App Secret existente foi mantido.');
     }
