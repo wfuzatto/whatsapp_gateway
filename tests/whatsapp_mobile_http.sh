@@ -402,6 +402,9 @@ $check=db()->prepare("SELECT status FROM whatsapp_tenants WHERE id=?");
 $check->execute([$tenantId]);
 if($check->fetchColumn()!=="suspended")throw new RuntimeException("Tenant suspension setup failed");
 PHP
+code="$(curl -sS -o "$tmp/suspended_me.json" -w '%{http_code}' \
+ -H "Authorization: Bearer $token2" "$base/me")"
+[[ "$code" == 401 ]] || { echo "Sessão de tenant suspenso autenticou no /me: HTTP $code"; cat "$tmp/suspended_me.json"; exit 1; }
 code="$(curl -sS -o "$tmp/media_suspended.json" -w '%{http_code}' \
  -H "Authorization: Bearer $token2" -H 'Idempotency-Key: mobile-media-ci-suspended-0001' \
  -F "file=@$tmp/valid.jpg;type=image/jpeg" "$base/conversations/$idB/media")"
