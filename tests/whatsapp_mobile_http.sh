@@ -233,10 +233,10 @@ code="$(curl -sS -D "$tmp/media_retry_headers" -o "$tmp/media_retry.bin" -w '%{h
   -H "Authorization: Bearer $token1" "$base/media/$media_retry_message_id")"
 [[ "$code" == 200 ]] || { echo "Mídia não recuperou URL assinada expirada: HTTP $code"; cat "$tmp/media_retry_headers"; exit 1; }
 python3 - "$tmp/media_retry_headers" "$tmp/media_retry.bin" <<'PY'
-import sys
+import base64,sys
 headers=open(sys.argv[1],encoding='latin-1').read().lower()
 body=open(sys.argv[2],'rb').read()
-assert body==b'qa-media-download-content'
+assert body==base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/GccAAAAASUVORK5CYII=')
 assert 'content-type: image/png' in headers
 assert 'authorization:' not in headers and 'lookaside.fbsbx.com' not in headers and 'signature=' not in headers
 print('OK: GET /media renova uma URL expirada e retorna só o arquivo')
@@ -434,3 +434,4 @@ code="$(curl -sS -o "$tmp/media_revoked.json" -w '%{http_code}' \
  -F "file=@$tmp/valid.jpg;type=image/jpeg" "$send_url")"
 [[ "$code" == 401 ]] || { echo "Sessão revogada ainda enviou mídia: HTTP $code"; exit 1; }
 echo "OK: revogacao de sessao"
+
