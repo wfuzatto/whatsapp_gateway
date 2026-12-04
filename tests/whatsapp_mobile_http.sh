@@ -393,12 +393,14 @@ code="$(curl -sS -o "$tmp/media_foreign_conversation.json" -w '%{http_code}' \
 echo "OK: contas e conversas de outro tenant são negadas antes da Graph"
 php <<'PHP'
 require "src/whatsapp_bootstrap.php";
-$s=db()->prepare("SELECT tenant_id FROM whatsapp_users WHERE email=?");
+$pdo=db();$pdo->beginTransaction();
+$s=$pdo->prepare("SELECT tenant_id FROM whatsapp_users WHERE email=?");
 $s->execute(["cliente2@portal-test.invalid"]);
 $tenantId=(int)$s->fetchColumn();
-db()->prepare("UPDATE whatsapp_tenants SET status=? WHERE id=?")
+$pdo->prepare("UPDATE whatsapp_tenants SET status=? WHERE id=?")
     ->execute(["suspended",$tenantId]);
-$check=db()->prepare("SELECT status FROM whatsapp_tenants WHERE id=?");
+$pdo->commit();
+$check=$pdo->prepare("SELECT status FROM whatsapp_tenants WHERE id=?");
 $check->execute([$tenantId]);
 if($check->fetchColumn()!=="suspended")throw new RuntimeException("Tenant suspension setup failed");
 PHP
