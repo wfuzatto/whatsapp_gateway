@@ -4,7 +4,6 @@ require_once __DIR__.'/whatsapp_bootstrap.php';
 require_once __DIR__.'/whatsapp_Graph.php';
 require_once __DIR__.'/whatsapp_Rules.php';
 require_once __DIR__.'/whatsapp_Fcm.php';
-require_once __DIR__.'/whatsapp_Campaigns.php';
 
 final class WhatsAppMobile {
     private const PREFIX='/mobile-api/v1';
@@ -24,6 +23,52 @@ final class WhatsAppMobile {
         if(!is_string($value)||strlen($value)>$max)throw new HttpError('Campo inválido: '.$field,422);
         return trim($value);
     }
+    private static function ensureConversationStateSchema(): void {
+        static $ready=false;
+        if($ready)return;
+        // Mantém a migração dentro da API móvel; não executa migrações das telas web.
+        db()->exec("CREATE TABLE IF NOT EXISTS whatsapp_conversations (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            tenant_id BIGINT UNSIGNED NOT NULL,
+            account_id BIGINT UNSIGNED NOT NULL,
+            wa_id VARCHAR(32) NOT NULL,
+            status ENUM('open','closed') NOT NULL DEFAULT 'open',
+            closed_at DATETIME DEFAULT NULL,
+            archived_at DATETIME DEFAULT NULL,
+            pinned_at DATETIME(6) DEFAULT NULL,
+            manual_unread TINYINT(1) NOT NULL DEFAULT 0,
+            last_read_at DATETIME DEFAULT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_conversation (account_id,wa_id),
+            UNIQUE KEY uq_tenant_conversation (tenant_id,id),
+            INDEX idx_conversation_tenant_status (tenant_id,status,updated_at),
+            INDEX idx_conversation_tenant_flags (tenant_id,account_id,archived_at,pinned_at),
+            FOREIGN KEY (tenant_id,account_id) REFERENCES whatsapp_accounts(tenant_id,id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $columns=db()->query('SHOW COLUMNS FROM whatsapp_conversations')->fetchAll(PDO::FETCH_COLUMN,0);
+        foreach([
+            'status'=>"ENUM('open','closed') NOT NULL DEFAULT 'open'",
+            'closed_at'=>'DATETIME DEFAULT NULL',
+            'archived_at'=>'DATETIME DEFAULT NULL',
+            'pinned_at'=>'DATETIME(6) DEFAULT NULL',
+            'manual_unread'=>'TINYINT(1) NOT NULL DEFAULT 0',
+            'last_read_at'=>'DATETIME DEFAULT NULL',
+            'created_at'=>'DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP',
+            'updated_at'=>'DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP',
+        ] as $name=>$definition) {
+            if(in_array($name,$columns,true))continue;
+            try {db()->exec('ALTER TABLE whatsapp_conversations ADD COLUMN '.$name.' '.$definition);}
+            catch(PDOException $e) {if((int)($e->errorInfo[1]??0)!==1060)throw $e;}
+        }
+        $indexes=db()->query('SHOW INDEX FROM whatsapp_conversations')->fetchAll(PDO::FETCH_COLUMN,2);
+        if(!in_array('idx_conversation_tenant_flags',$indexes,true)) {
+            try {db()->exec('CREATE INDEX idx_conversation_tenant_flags ON whatsapp_conversations(tenant_id,account_id,archived_at,pinned_at)');}
+            catch(PDOException $e) {if((int)($e->errorInfo[1]??0)!==1061)throw $e;}
+        }
+        $ready=true;
+    }
+
     private static function rateLimitLogin(string $email): void {
         $ip=(string)($_SERVER['REMOTE_ADDR']??'unknown');
         $hash=hash('sha256',"mobile-login|".$ip."|".$email);
@@ -135,7 +180,7 @@ final class WhatsAppMobile {
             EXISTS(SELECT 1 FROM whatsapp_messages WHERE tenant_id=? AND account_id=? AND wa_id=?)");
         $exists->execute([$tenantId,$accountId,$phone,$tenantId,$accountId,$phone]);
         if(!(bool)$exists->fetchColumn())throw new HttpError('Conversa não encontrada nesta empresa.',404);
-        WhatsAppCampaigns::ensureSchema();
+        self::ensureConversationStateSchema();
         $pdo=db();
         if($operation==='rename') {
             $displayName=self::bodyString($data,'display_name',255);
@@ -168,7 +213,7 @@ final class WhatsAppMobile {
         response(200,['ok'=>true,'operation'=>$operation,'conversation_id'=>$id]);
     }
     private static function listConversations(array $ctx): never {
-        WhatsAppCampaigns::ensureSchema();
+        self::ensureConversationStateSchema();
         $tenant=(int)$ctx['tenant_id'];
         // O tenant vem da sessão móvel, nunca de parâmetros enviados pelo aparelho.
         $s=db()->prepare("SELECT m.id,m.account_id,m.wa_id,m.direction,m.message_type,m.payload,
@@ -544,7 +589,7 @@ final class WhatsAppMobile {
         }
         if(preg_match('~^/conversations/([0-9]+-[0-9]{7,20})/read$~D',$route,$matches)
             &&$method==='POST'){
-            WhatsAppCampaigns::ensureSchema();
+            self::ensureConversationStateSchema();
             [$account,$phone]=self::conversation($ctx,$matches[1]);
             $through=WhatsAppFcm::markConversationRead((int)$ctx['tenant_id'],(int)$account['id'],$phone);
             db()->prepare('UPDATE whatsapp_conversations SET manual_unread=0

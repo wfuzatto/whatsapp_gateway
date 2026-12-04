@@ -5,7 +5,6 @@ on:
   push:
     branches: [main]
     paths:
-      - .github/workflows/whatsapp_ftp_test.yml
       - public/**
       - src/**
       - .htaccess
@@ -14,6 +13,7 @@ on:
       - database/whatsapp_schema.sql
       - database/whatsapp_migration_portal.sql
       - bin/whatsapp_ftp_public_html.py
+      - '!src/whatsapp_Mobile.php'
 
 permissions:
   contents: read

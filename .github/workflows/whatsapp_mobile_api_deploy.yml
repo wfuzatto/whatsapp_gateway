@@ -1,0 +1,39 @@
+name: ZapApi - Publicar somente a API móvel
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - src/whatsapp_Mobile.php
+      - bin/whatsapp_ftp_mobile_api.py
+      - .github/workflows/whatsapp_mobile_api_deploy.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zapapi-mobile-api
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar sintaxe PHP
+        run: php -l src/whatsapp_Mobile.php
+      - name: Validar script FTP
+        run: python3 -c "import ast; ast.parse(open('bin/whatsapp_ftp_mobile_api.py', encoding='utf-8').read())"
+      - name: Publicar somente o controlador móvel
+        env:
+          FTP_SERVER: ftp.zapapi1.hospedagemdesites.ws
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_PORT: '21'
+          FTP_PROTOCOL: ftp
+          FTP_PATH: /public_html/
+        run: python3 bin/whatsapp_ftp_mobile_api.py
+      - name: Confirmar API móvel em produção
+        run: curl --fail --silent --show-error https://zapapi.inf.br/mobile-api/v1/health
