@@ -7,6 +7,7 @@ require_once __DIR__.'/whatsapp_Jobs.php';
 require_once __DIR__.'/whatsapp_Portal.php';
 require_once __DIR__.'/whatsapp_Campaigns.php';
 require_once __DIR__.'/whatsapp_Fcm.php';
+require_once __DIR__.'/whatsapp_MediaStore.php';
 
 final class WhatsAppConsole {
     private static function redirect(string $path): never { header('Location: '.$path,true,303);exit; }
@@ -119,7 +120,7 @@ final class WhatsAppConsole {
         return $items;
     }
     private static function approvedTemplate(array $account,string $name,string $language): array {
-        if(!preg_match('/^[a-z][a-z0-9_]{2,127}$/D',$name)||!preg_match('/^[a-z]{2,3}_[A-Z]{2}$/D',$language))
+        if(!preg_match('/^[a-z0-9][a-z0-9_]{2,127}$/D',$name)||!preg_match('/^[a-z]{2,3}_[A-Z]{2}$/D',$language))
             throw new HttpError('Template ou idioma inválido.',422);
         $items=self::metaTemplates($account);
         foreach($items as $item)if(($item['name']??'')===$name&&($item['language']??'')===$language&&($item['status']??'')==='APPROVED') {
@@ -216,51 +217,103 @@ final class WhatsAppConsole {
         header('Content-Disposition: inline; filename="contact-photo"');echo $bytes;exit;
     }
     private static function listConversations(int $tenantId,int $accountId,string $search,string $filter): array {
+        WhatsAppFcm::ensureReadCursorSchema();
         $sql='SELECT m.account_id,m.wa_id,a.name AS account_name,ct.display_name,ct.photo_mime AS contact_photo_mime,ct.photo_hash AS contact_photo_hash,ct.opt_in_at,ct.last_inbound_at,
             m.id AS message_id,m.direction,m.message_type,m.status AS message_status,m.payload,m.created_at,
-            cv.status AS conversation_status,cv.closed_at
+            latest.last_inbound_id,COALESCE(read_cursor.last_read_message_id,0) AS read_through_id,
+            cv.status AS conversation_status,cv.closed_at,cv.archived_at,cv.pinned_at,cv.manual_unread
             FROM whatsapp_messages m
-            JOIN (SELECT account_id,wa_id,MAX(id) AS last_id FROM whatsapp_messages WHERE tenant_id=? GROUP BY account_id,wa_id) latest
+            JOIN (SELECT account_id,wa_id,MAX(id) AS last_id,
+                    MAX(CASE WHEN direction="inbound" THEN id ELSE 0 END) AS last_inbound_id
+                FROM whatsapp_messages WHERE tenant_id=? GROUP BY account_id,wa_id) latest
                 ON latest.last_id=m.id
             JOIN whatsapp_accounts a ON a.id=m.account_id AND a.tenant_id=m.tenant_id AND a.status="active"
             LEFT JOIN whatsapp_contacts ct ON ct.tenant_id=m.tenant_id AND ct.account_id=m.account_id AND ct.wa_id=m.wa_id
             LEFT JOIN whatsapp_conversations cv ON cv.tenant_id=m.tenant_id AND cv.account_id=m.account_id AND cv.wa_id=m.wa_id
+            LEFT JOIN whatsapp_conversation_read_cursors read_cursor
+                ON read_cursor.tenant_id=m.tenant_id AND read_cursor.account_id=m.account_id AND read_cursor.wa_id=m.wa_id
             WHERE m.tenant_id=?';
         $args=[$tenantId,$tenantId];
         if($accountId>0){$sql.=' AND m.account_id=?';$args[]=$accountId;}
         if($search!==''){$sql.=' AND (m.wa_id LIKE ? OR ct.display_name LIKE ?)';$args[]='%'.$search.'%';$args[]='%'.$search.'%';}
-        $sql.=' ORDER BY m.id DESC LIMIT 150';
+        if($filter==='archived')$sql.=' AND cv.archived_at IS NOT NULL';
+        else $sql.=' AND cv.archived_at IS NULL';
+        if($filter==='unread')$sql.=' AND (COALESCE(cv.manual_unread,0)=1 OR COALESCE(latest.last_inbound_id,0)>COALESCE(read_cursor.last_read_message_id,0))';
+        $sql.=' ORDER BY (cv.pinned_at IS NOT NULL) DESC,cv.pinned_at DESC,m.id DESC LIMIT 150';
         $s=db()->prepare($sql);$s->execute($args);$rows=$s->fetchAll();
+        foreach($rows as &$row)
+            $row['unread']=!empty($row['manual_unread'])||(int)($row['last_inbound_id']??0)>(int)($row['read_through_id']??0);
+        unset($row);
         $rows=array_values(array_filter($rows,static function($row) use($filter){
             $closed=($row['conversation_status']??'')==='closed';
             if($closed&&!empty($row['last_inbound_at'])&&!empty($row['closed_at']))
                 $closed=strtotime($row['last_inbound_at'].' UTC')<=strtotime($row['closed_at'].' UTC');
             if($filter==='closed')return $closed;
             if($filter==='open')return !$closed;
+            if($filter==='unread')return !empty($row['unread']);
             return true;
         }));
         foreach($rows as &$row)$row['preview']=self::messagePreview($row['payload'],$row['message_type']);
         unset($row);
         return $rows;
     }
-    private static function messagePreview(string $raw,string $type): string {
+    private static function messageText(string $raw,string $type): string {
         $payload=json_decode($raw,true);if(!is_array($payload))return ucfirst($type);
         $typed=is_array($payload[$type]??null)?$payload[$type]:[];
-        $text=$payload['text']['body']??$typed['caption']??$payload['template']['name']??$payload['button']['text']??
+        $text=$payload['display_text']??$payload['text']['body']??$typed['caption']??$payload['template']['name']??$payload['button']['text']??
             $payload['interactive']['button_reply']['title']??$payload['interactive']['list_reply']['title']??null;
-        if(is_string($text)&&$text!=='')return substr($text,0,180);
+        if(is_string($text)&&$text!=='')return $text;
         return match($type){'image'=>'Imagem','video'=>'Vídeo','audio'=>'Áudio','document'=>'Documento','sticker'=>'Figurinha',default=>'Mensagem '.ucfirst($type)};
+    }
+    private static function messagePreview(string $raw,string $type): string {
+        return substr(self::messageText($raw,$type),0,180);
+    }
+    private static function templateDefinition(array $account,string $name,string $language): ?array {
+        $result=Graph::call($account,'GET',$account['waba_id'].'/message_templates',null,[
+            'name'=>$name,'limit'=>100,'fields'=>'name,language,components'
+        ]);
+        foreach(($result['data']??[]) as $definition) {
+            if(!is_array($definition)||($definition['name']??'')!==$name||($definition['language']??'')!==$language)continue;
+            return $definition;
+        }
+        return null;
     }
     private static function messages(int $tenantId,int $accountId,string $waId): array {
         $s=db()->prepare('SELECT id,direction,message_type,status,payload,created_at FROM whatsapp_messages
             WHERE tenant_id=? AND account_id=? AND wa_id=? ORDER BY id DESC LIMIT 100');
         $s->execute([$tenantId,$accountId,$waId]);$rows=array_reverse($s->fetchAll());
+        $templateCache=[];$lookupAccount=null;$accountLoaded=false;
         foreach($rows as &$row) {
             $payload=json_decode((string)$row['payload'],true);if(!is_array($payload))$payload=[];
-            $row['text']=self::messagePreview((string)$row['payload'],(string)$row['message_type']);
+            $type=(string)$row['message_type'];$text='';
+            if($type==='template') {
+                $text=is_string($payload['display_text']??null)?trim($payload['display_text']):'';
+                if($text===''&&empty($payload['_display_text_lookup_attempted'])) {
+                    $template=$payload['template']??[];
+                    $name=is_array($template)?(string)($template['name']??''):'';
+                    $language=is_array($template)&&is_array($template['language']??null)?(string)($template['language']['code']??''):'';
+                    $cacheKey=$name."\0".$language;
+                    if($name!==''&&$language!==''&&!array_key_exists($cacheKey,$templateCache)) {
+                        try {
+                            if(!$accountLoaded){$lookupAccount=self::account($tenantId,$accountId);$accountLoaded=true;}
+                            $templateCache[$cacheKey]=$lookupAccount?self::templateDefinition($lookupAccount,$name,$language):null;
+                        } catch(Throwable $e) {$templateCache[$cacheKey]=null;}
+                    }
+                    $definition=$templateCache[$cacheKey]??null;
+                    $text=is_array($definition)?trim(Rules::renderTemplateText($definition,$payload)):'';
+                    if($text!=='') {
+                        $payload['display_text']=$text;
+                    } else $payload['_display_text_lookup_attempted']=true;
+                    $serialized=jsonString($payload);
+                    $cache=db()->prepare('UPDATE whatsapp_messages SET payload=? WHERE tenant_id=? AND account_id=? AND wa_id=? AND id=? AND message_type="template"');
+                    $cache->execute([$serialized,$tenantId,$accountId,$waId,$row['id']]);
+                    $row['payload']=$serialized;
+                }
+            }
+            $row['text']=$text!==''?$text:self::messageText((string)$row['payload'],$type);
             $row['media_id']=null;$type=(string)$row['message_type'];
             if(in_array($type,['image','video','audio','document','sticker'],true)) {
-                $id=$payload[$type]['id']??null;if(is_string($id)&&validId($id))$row['media_id']=$id;
+                $id=$payload[$type]['id']??null;if(is_string($id)&&WhatsAppMediaStore::validMediaId($id))$row['media_id']=$id;
             }
             $row['caption']=$payload[$type]['caption']??'';
             $row['payload_data']=$payload;
@@ -297,6 +350,9 @@ final class WhatsAppConsole {
             'preview'=>(string)$row['preview'],
             'time_label'=>self::liveTime((string)$row['created_at'],'H:i'),
             'closed'=>$closed,
+            'archived'=>!empty($row['archived_at']),
+            'pinned'=>!empty($row['pinned_at']),
+            'unread'=>!empty($row['unread']),
             'message_id'=>(string)$row['message_id'],
             'direction'=>(string)$row['direction'],
         ];
@@ -308,8 +364,8 @@ final class WhatsAppConsole {
         if(!$accountId&&$accounts)$accountId=(int)$accounts[0]['id'];
         if($accountId)self::account($tenantId,$accountId);
         $search=self::field($_GET,'q',100);
-        $filter=(string)($_GET['status']??'all');
-        if(!in_array($filter,['all','open','closed'],true))$filter='all';
+        $filter=(string)($_GET['status']??'open');
+        if(!in_array($filter,['open','unread','closed','archived'],true))$filter='open';
         $conversations=self::listConversations($tenantId,$accountId,$search,$filter);
         $items=[];
         foreach($conversations as $row)$items[]=self::conversationSummary($row);
@@ -375,11 +431,13 @@ final class WhatsAppConsole {
             catch(Throwable $e){$data['template_error']='Não foi possível consultar os templates desta conexão.';}
         }
         if($page==='inbox') {
-            $data['search']=self::field($_GET,'q',100);$data['filter']=(string)($_GET['status']??'all');
-            if(!in_array($data['filter'],['all','open','closed'],true))$data['filter']='all';
-            $data['conversations']=self::listConversations($tenantId,$selected,$data['search'],$data['filter']);
+            $data['search']=self::field($_GET,'q',100);$data['filter']=(string)($_GET['status']??'open');
+            if(!in_array($data['filter'],['open','unread','closed','archived'],true))$data['filter']='open';
             $waId=self::field($_GET,'wa_id',32);
             if($waId!==''&&!validPhone($waId))throw new HttpError('Número de conversa inválido.',422);
+            if($waId!==''&&$selected)db()->prepare('UPDATE whatsapp_conversations SET manual_unread=0 WHERE tenant_id=? AND account_id=? AND wa_id=?')
+                ->execute([$tenantId,$selected,$waId]);
+            $data['conversations']=self::listConversations($tenantId,$selected,$data['search'],$data['filter']);
             $data['selected_wa_id']=$waId;$data['contact']=null;$data['messages']=[];
             $data['conversation_state']=['status'=>'open','closed_at'=>null];
             if($waId!==''&&$selected) {
@@ -481,7 +539,7 @@ final class WhatsAppConsole {
         $s->execute([$tenantId,$account['id'],$waId,$name?:null,$source]);
         Rules::ensureConsentAndWindow($account,$data);
         $result=Graph::call($account,'POST',$account['phone_number_id'].'/messages',$data);
-        Rules::storeOutgoing($account,$data,$result);
+        Rules::storeOutgoing($account,$data,$result,$template);
         db()->prepare('INSERT INTO whatsapp_conversations(tenant_id,account_id,wa_id,status)
             VALUES (?,?,?,"open") ON DUPLICATE KEY UPDATE status="open",closed_at=NULL,updated_at=UTC_TIMESTAMP()')
             ->execute([$tenantId,$account['id'],$waId]);
@@ -547,8 +605,45 @@ final class WhatsAppConsole {
             VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status),closed_at=VALUES(closed_at),updated_at=UTC_TIMESTAMP()')
             ->execute([$tenantId,$account['id'],$waId,$status,$status==='closed'?gmdate('Y-m-d H:i:s'):null]);
         audit((int)$account['id'],$status==='closed'?'conversation.closed':'conversation.reopened',['wa_id'=>$waId]);
+        if(self::expectsJson())response(200,['ok'=>true,'wa_id'=>$waId,'closed'=>$status==='closed']);
         self::flash($status==='closed'?'Conversa encerrada.':'Conversa reaberta.');
         self::redirect('/painel/conversas?account_id='.(int)$account['id'].'&wa_id='.rawurlencode($waId));
+    }
+
+    private static function conversationAction(array $user): never {
+        $tenantId=(int)$user['tenant_id'];$account=self::account($tenantId,(int)self::field($_POST,'account_id',20));
+        $accountId=(int)$account['id'];$waId=self::field($_POST,'wa_id',32);$operation=self::field($_POST,'operation',20);
+        if(!validPhone($waId))throw new HttpError('Conversa inválida.',422);
+        $exists=db()->prepare('SELECT 1 FROM whatsapp_messages WHERE tenant_id=? AND account_id=? AND wa_id=? LIMIT 1');
+        $exists->execute([$tenantId,$accountId,$waId]);
+        if(!$exists->fetchColumn())throw new HttpError('Conversa não encontrada nesta empresa.',404);
+        $pdo=db();$archived=false;$pinned=false;$closed=false;$unread=false;$displayName=null;
+        if($operation==='rename') {
+            $displayName=trim(self::field($_POST,'display_name',255));
+            if($displayName==='')throw new HttpError('Informe um nome para o contato.',422);
+            $pdo->prepare('INSERT INTO whatsapp_contacts(tenant_id,account_id,wa_id,display_name) VALUES (?,?,?,?)
+                ON DUPLICATE KEY UPDATE display_name=VALUES(display_name)')->execute([$tenantId,$accountId,$waId,$displayName]);
+        } elseif($operation==='archive'||$operation==='unarchive') {
+            $archived=$operation==='archive';$stamp=$archived?gmdate('Y-m-d H:i:s'):null;
+            $pdo->prepare('INSERT INTO whatsapp_conversations(tenant_id,account_id,wa_id,archived_at) VALUES (?,?,?,?)
+                ON DUPLICATE KEY UPDATE archived_at=VALUES(archived_at),updated_at=UTC_TIMESTAMP()')->execute([$tenantId,$accountId,$waId,$stamp]);
+        } elseif($operation==='pin'||$operation==='unpin') {
+            $pinned=$operation==='pin';
+            $pdo->prepare('INSERT INTO whatsapp_conversations(tenant_id,account_id,wa_id,pinned_at) VALUES (?,?,?,IF(?,UTC_TIMESTAMP(6),NULL))
+                ON DUPLICATE KEY UPDATE pinned_at=VALUES(pinned_at),updated_at=UTC_TIMESTAMP()')->execute([$tenantId,$accountId,$waId,$pinned?1:0]);
+        } elseif($operation==='close'||$operation==='reopen') {
+            $closed=$operation==='close';$stamp=$closed?gmdate('Y-m-d H:i:s'):null;
+            $pdo->prepare('INSERT INTO whatsapp_conversations(tenant_id,account_id,wa_id,status,closed_at) VALUES (?,?,?,?,?)
+                ON DUPLICATE KEY UPDATE status=VALUES(status),closed_at=VALUES(closed_at),updated_at=UTC_TIMESTAMP()')
+                ->execute([$tenantId,$accountId,$waId,$closed?'closed':'open',$stamp]);
+        } elseif($operation==='unread') {
+            $unread=true;
+            $pdo->prepare('INSERT INTO whatsapp_conversations(tenant_id,account_id,wa_id,manual_unread) VALUES (?,?,?,1)
+                ON DUPLICATE KEY UPDATE manual_unread=1,updated_at=UTC_TIMESTAMP()')->execute([$tenantId,$accountId,$waId]);
+        } else throw new HttpError('Ação de conversa inválida.',422);
+        audit($accountId,'conversation.'.$operation,['wa_id'=>$waId]);
+        response(200,['ok'=>true,'operation'=>$operation,'wa_id'=>$waId,'archived'=>$archived,'pinned'=>$pinned,
+            'closed'=>$closed,'unread'=>$unread,'display_name'=>$displayName]);
     }
 
     private static function createCampaign(array $user): never {
@@ -617,45 +712,40 @@ final class WhatsAppConsole {
         if(($_SERVER['REQUEST_METHOD']??'GET')!=='GET')throw new HttpError('Método não permitido.',405);
         $tenantId=(int)$user['tenant_id'];$account=self::account($tenantId,(int)self::field($_GET,'account_id',20));
         $waId=self::field($_GET,'wa_id',32);$mediaId=self::field($_GET,'id',255);
-        if(!validPhone($waId)||!validId($mediaId))throw new HttpError('Mídia inválida.',422);
-        $s=db()->prepare("SELECT 1 FROM whatsapp_messages WHERE tenant_id=? AND account_id=? AND wa_id=? AND
+        if(!validPhone($waId)||!WhatsAppMediaStore::validMediaId($mediaId))throw new HttpError('Mídia inválida.',422);
+        WhatsAppMediaStore::ensureSchema();
+        $s=db()->prepare("SELECT whatsapp_id FROM whatsapp_messages WHERE tenant_id=? AND account_id=? AND wa_id=? AND
             (JSON_UNQUOTE(JSON_EXTRACT(payload,'$.image.id'))=? OR JSON_UNQUOTE(JSON_EXTRACT(payload,'$.video.id'))=? OR
              JSON_UNQUOTE(JSON_EXTRACT(payload,'$.audio.id'))=? OR JSON_UNQUOTE(JSON_EXTRACT(payload,'$.document.id'))=? OR
              JSON_UNQUOTE(JSON_EXTRACT(payload,'$.sticker.id'))=?) LIMIT 1");
         $s->execute([$tenantId,$account['id'],$waId,$mediaId,$mediaId,$mediaId,$mediaId,$mediaId]);
-        if(!$s->fetchColumn())throw new HttpError('Mídia não encontrada nesta conversa.',404);
-        $meta=Graph::call($account,'GET',$mediaId);$url=(string)($meta['url']??'');$parts=parse_url($url);
-        $host=strtolower((string)($parts['host']??''));
-        if(!$parts||($parts['scheme']??'')!=='https'||!$host||
-            !($host==='lookaside.fbsbx.com'||str_ends_with($host,'.fbcdn.net')||str_ends_with($host,'.fbsbx.com')))
-            throw new HttpError('A Meta retornou uma URL de mídia inválida.',502);
-        $ch=curl_init($url);if($ch===false)throw new HttpError('Mídia indisponível.',502);
-        curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>10,CURLOPT_TIMEOUT=>45,
-            CURLOPT_FOLLOWLOCATION=>false,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
-            CURLOPT_HTTPHEADER=>['Authorization: Bearer '.unseal($account['token_box']),'Accept: */*'],
-            CURLOPT_MAXFILESIZE=>32*1024*1024]);
-        $bytes=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);
-        if(!is_string($bytes)||$status<200||$status>=300||strlen($bytes)>32*1024*1024)
-            throw new HttpError('Não foi possível baixar a mídia da Meta.',502);
-        $mime=strtolower(trim(explode(';',(string)($meta['mime_type']??'application/octet-stream'))[0]));
-        $allowed=['image/jpeg','image/png','image/webp','video/mp4','video/3gpp','audio/aac','audio/mp4','audio/mpeg','audio/amr','audio/ogg','application/pdf'];
-        if(!in_array($mime,$allowed,true))$mime='application/octet-stream';
-        header('Content-Type: '.$mime);header('Content-Length: '.strlen($bytes));header('X-Content-Type-Options: nosniff');
+        $message=$s->fetch();
+        if(!$message)throw new HttpError('Mídia não encontrada nesta conversa.',404);
+        $asset=WhatsAppMediaStore::ensureAvailable($account,$tenantId,$waId,$mediaId,
+            is_string($message['whatsapp_id']??null)?$message['whatsapp_id']:null);
+        $path=(string)$asset['path'];$size=(int)$asset['file_size'];
+        if(!is_file($path)||$size<1)throw new HttpError('Mídia armazenada indisponível.',410);
+        $mime=(string)($asset['mime_type']??'application/octet-stream');
+        if(!preg_match('~^[a-z0-9.+-]+/[a-z0-9.+-]+$~iD',$mime))$mime='application/octet-stream';
+        header('Content-Type: '.$mime);header('Content-Length: '.$size);header('X-Content-Type-Options: nosniff');
         header('Cache-Control: private, max-age=2592000, immutable');header('Vary: Cookie');header_remove('Pragma');
         header('Content-Disposition: inline; filename="whatsapp-media"');
-        echo $bytes;exit;
+        readfile($path);exit;
     }
 
     public static function route(string $path,string $method): bool {
         if($path==='/painel/conversas/marcar-lida') {
             try {
                 if($method!=='POST')throw new HttpError('Método não permitido.',405);
-                $user=self::user();self::active($user);self::csrfCheck($_POST);
+                $user=self::user();self::active($user);self::csrfCheck($_POST);WhatsAppCampaigns::ensureSchema();
                 $tenantId=(int)$user['tenant_id'];
                 $accountId=(int)self::field($_POST,'account_id',20);
                 $waId=self::field($_POST,'wa_id',32);
                 self::account($tenantId,$accountId);
                 if(!validPhone($waId))throw new HttpError('Número de conversa inválido.',422);
+                $unread=db()->prepare('SELECT manual_unread FROM whatsapp_conversations WHERE tenant_id=? AND account_id=? AND wa_id=? LIMIT 1');
+                $unread->execute([$tenantId,$accountId,$waId]);
+                if((int)$unread->fetchColumn()===1)response(200,['ok'=>true,'read_through_id'=>'0','skipped'=>true]);
                 $through=WhatsAppFcm::markConversationRead($tenantId,$accountId,$waId);
                 response(200,['ok'=>true,'read_through_id'=>(string)$through]);
             } catch(HttpError $e) { response($e->httpStatus,['error'=>$e->getMessage()]); }
@@ -702,6 +792,7 @@ final class WhatsAppConsole {
                     case 'start_conversation':self::startConversation($user);
                     case 'send_message':self::sendMessage($user);
                     case 'set_conversation_status':self::setConversationStatus($user);
+                    case 'conversation_action':self::conversationAction($user);
                     case 'create_campaign':self::createCampaign($user);
                     case 'enqueue_campaign':self::enqueueCampaign($user);
                     case 'save_quick_reply':self::saveQuickReply($user);
@@ -734,3 +825,4 @@ final class WhatsAppConsole {
         }
     }
 }
+

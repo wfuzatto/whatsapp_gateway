@@ -16,7 +16,17 @@ final class Graph {
         if (!preg_match('~^[0-9a-zA-Z_./-]+$~D', $path) || str_contains($path, '..') || str_starts_with($path, '/'))
             throw new HttpError('Invalid Graph path');
         if (!in_array($method, ['GET', 'POST', 'DELETE'], true)) throw new HttpError('Method unsupported', 405);
-        $url = 'https://graph.facebook.com/' . $version . '/' . $path;
+        $base='https://graph.facebook.com';
+        // Test harnesses may point Graph requests at a local HTTP fixture. This
+        // override is unavailable outside APP_ENV=test and accepts loopback only.
+        $testBase=config('GRAPH_API_BASE_URL');
+        if(config('APP_ENV')==='test'&&$testBase!==''){
+            $testBase=rtrim($testBase,'/');
+            if(!preg_match('~^http://(?:127\.0\.0\.1|localhost):[0-9]{1,5}$~D',$testBase))
+                throw new RuntimeException('Invalid local Graph test endpoint');
+            $base=$testBase;
+        }
+        $url = $base . '/' . $version . '/' . $path;
         if ($query) $url .= '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
         $ch = curl_init($url);
         if ($ch === false) throw new RuntimeException('Cannot initialize cURL');
@@ -47,7 +57,7 @@ final class Graph {
     }
 
     /** Fetches an inbound Meta media object without exposing its signed URL or the Meta token. */
-    public static function downloadMedia(array $account,string $mediaId): array {
+    public static function downloadMedia(array $account,string $mediaId,?int $maxBytes=null): array {
         if(!preg_match('/^[A-Za-z0-9_-]{1,255}$/D',$mediaId))throw new HttpError('Invalid media id',422);
         $meta=self::call($account,'GET',$mediaId);
         $url=(string)($meta['url']??'');$parts=parse_url($url);
@@ -56,7 +66,7 @@ final class Graph {
         if(!$parts||($parts['scheme']??'')!=='https'||!$trustedHost||!empty($parts['user'])||!empty($parts['pass'])||
             (isset($parts['port'])&&(int)$parts['port']!==443))
             throw new HttpError('Meta returned an unsupported media location',502);
-        $max=max(1024,(int)config('MAX_MEDIA_DOWNLOAD_BYTES',config('MAX_UPLOAD_BYTES','104857600')));
+        $max=max(1024,$maxBytes??(int)config('MAX_MEDIA_DOWNLOAD_BYTES',config('MAX_UPLOAD_BYTES','104857600')));
         $declared=filter_var($meta['file_size']??null,FILTER_VALIDATE_INT);
         if($declared!==false&&$declared!==null&&(int)$declared>$max)throw new HttpError('Media exceeds configured download size',413);
         $temp=tmpfile();

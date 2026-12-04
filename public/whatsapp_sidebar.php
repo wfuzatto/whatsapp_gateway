@@ -3,6 +3,7 @@ declare(strict_types=1);
 if(!defined('WHATSAPP_SIDEBAR_VIEW')){http_response_code(404);exit;}
 $sidebarUser=$sidebarUser??($user??[]);
 $sidebarPage=$sidebarPage??($page??($mode==='dashboard'?'dashboard':''));
+$sidebarMetaSection=(string)($sidebarMetaSection??'conectar');
 $sidebarCsrf=(string)($sidebarCsrf??($csrf??''));
 $sidebarData=is_array($data??null)?$data:[];
 $sidebarAccounts=$sidebarData['accounts']??[];
@@ -48,7 +49,16 @@ $sidebarE=static fn(mixed $value):string=>htmlspecialchars((string)$value,ENT_QU
     <details class="whatsapp-nav-group" <?=$sidebarConfiguration?'open':''?>>
       <summary><span>CONFIGURAÇÃO</span><i aria-hidden="true"></i></summary>
       <div class="whatsapp-nav-items">
-        <a class="<?=$sidebarConfiguration?'is-current':''?>" href="/painel/meta" <?=$sidebarConfiguration?'aria-current="page"':''?>><span aria-hidden="true">⌘</span> Integração Meta</a>
+        <a class="<?=$sidebarConfiguration?'is-current':''?>" href="/painel/meta?secao=conectar#conectar"><span aria-hidden="true">⌘</span> Integração Meta</a>
+        <?php if($sidebarConfiguration): ?>
+        <a class="whatsapp-nav-subitem <?=$sidebarMetaSection==='conectar'?'is-current':''?>" data-meta-section-link="conectar" href="/painel/meta?secao=conectar#conectar" title="1. Conectar número e WABA" <?=$sidebarMetaSection==='conectar'?'aria-current="page"':''?>><span aria-hidden="true">1</span> Número e WABA</a>
+        <a class="whatsapp-nav-subitem <?=$sidebarMetaSection==='conexoes'?'is-current':''?>" data-meta-section-link="conexoes" href="/painel/meta?secao=conexoes#conexoes" title="2. Números conectados" <?=$sidebarMetaSection==='conexoes'?'aria-current="page"':''?>><span aria-hidden="true">2</span> Números conectados</a>
+        <a class="whatsapp-nav-subitem <?=$sidebarMetaSection==='templates'?'is-current':''?>" data-meta-section-link="templates" href="/painel/meta?secao=templates#templates" title="3. Criar e enviar template para aprovação" <?=$sidebarMetaSection==='templates'?'aria-current="page"':''?>><span aria-hidden="true">3</span> Criar template</a>
+        <a class="whatsapp-nav-subitem <?=$sidebarMetaSection==='aprovacoes'?'is-current':''?>" data-meta-section-link="aprovacoes" href="/painel/meta?secao=aprovacoes#aprovacoes" title="4. Templates enviados e situação da aprovação" <?=$sidebarMetaSection==='aprovacoes'?'aria-current="page"':''?>><span aria-hidden="true">4</span> Aprovações</a>
+        <a class="whatsapp-nav-subitem <?=$sidebarMetaSection==='webhooks'?'is-current':''?>" data-meta-section-link="webhooks" href="/painel/meta?secao=webhooks#webhooks" title="5. Webhooks da Meta" <?=$sidebarMetaSection==='webhooks'?'aria-current="page"':''?>><span aria-hidden="true">5</span> Webhooks</a>
+        <a class="whatsapp-nav-subitem <?=$sidebarMetaSection==='api'?'is-current':''?>" data-meta-section-link="api" href="/painel/meta?secao=api#api" title="6. Chaves de API do seu tenant" <?=$sidebarMetaSection==='api'?'aria-current="page"':''?>><span aria-hidden="true">6</span> Chaves de API</a>
+        <a class="whatsapp-nav-subitem <?=$sidebarMetaSection==='mcp_hook'?'is-current':''?>" data-meta-section-link="mcp_hook" href="/painel/meta?secao=mcp_hook#mcp-hook" title="7. MCP-hook — chamadas API e MCP recebidas pela ZapAPI" <?=$sidebarMetaSection==='mcp_hook'?'aria-current="page"':''?>><span aria-hidden="true">7</span> MCP-hook</a>
+        <?php endif; ?>
       </div>
     </details>
   </nav>

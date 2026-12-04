@@ -3,32 +3,45 @@ declare(strict_types=1);
 require_once __DIR__ . '/whatsapp_bootstrap.php';
 require_once __DIR__ . '/whatsapp_Fcm.php';
 require_once __DIR__ . '/whatsapp_Rules.php';
+require_once __DIR__ . '/whatsapp_TenantMetaApp.php';
+require_once __DIR__ . '/whatsapp_MediaStore.php';
 
 final class Webhook {
     public static function verifySubscription(array $query): string {
         $mode = $query['hub_mode'] ?? $query['hub.mode'] ?? '';
         $token = $query['hub_verify_token'] ?? $query['hub.verify_token'] ?? '';
         $challenge = $query['hub_challenge'] ?? $query['hub.challenge'] ?? '';
-        $expected = config('META_VERIFY_TOKEN');
-        if ($mode !== 'subscribe' || $expected === '' || !is_string($token) ||
-            !hash_equals($expected, $token) || !is_string($challenge))
+        if ($mode !== 'subscribe' || !is_string($token) ||
+            !WhatsAppTenantMetaApp::verifyTokenMatches($token) || !is_string($challenge))
             throw new HttpError('Webhook verification failed', 403);
         return $challenge;
     }
-    public static function validSignature(string $raw, string $signature): bool {
-        $secret = config('META_APP_SECRET');
-        if ($secret === '' || !preg_match('/^sha256=[0-9a-f]{64}$/D', $signature)) return false;
-        return hash_equals('sha256=' . hash_hmac('sha256', $raw, $secret), $signature);
+    public static function validSignature(string $raw, string $signature,array $wabaIds=[]): bool {
+        if(!preg_match('/^sha256=[0-9a-f]{64}$/D',$signature))return false;
+        // Mantém a assinatura do helper legado usada por verificações internas;
+        // eventos recebidos sempre precisam trazer WABA IDs (ver receive()).
+        $config=$wabaIds?WhatsAppTenantMetaApp::forWebhookWabas($wabaIds):null;
+        $secret=$config?(string)($config['app_secret']??''):config('META_APP_SECRET');
+        if($secret==='')return false;
+        return hash_equals('sha256='.hash_hmac('sha256',$raw,$secret),$signature);
     }
     public static function receive(string $raw, string $signature): array {
-        if (!self::validSignature($raw, $signature)) throw new HttpError('Invalid webhook signature', 403);
         try { $body = json_decode($raw, true, 64, JSON_THROW_ON_ERROR); }
         catch (JsonException $e) { throw new HttpError('Invalid webhook JSON'); }
         if (!is_array($body) || ($body['object'] ?? '') !== 'whatsapp_business_account' ||
             !isset($body['entry']) || !is_array($body['entry'])) throw new HttpError('Unexpected webhook object');
+        $wabaIds=[];
+        foreach($body['entry'] as $entry)if(is_array($entry)){
+            $entryId=$entry['id']??null;
+            if(is_string($entryId)||is_int($entryId))$wabaIds[]=(string)$entryId;
+        }
+        if(!$wabaIds||!self::validSignature($raw,$signature,$wabaIds))
+            throw new HttpError('Invalid webhook signature',403);
         $pdo = db();
         $saved = 0;
         $pushJobIds=[];
+        $mediaAssetIds=[];
+        WhatsAppMediaStore::ensureSchema();
         WhatsAppFcm::ensureSchema();
         Rules::ensureStatusEventSchema($pdo);
         $pdo->beginTransaction();
@@ -54,7 +67,7 @@ final class Webhook {
                     if($isNewEvent)$saved++;
                     if ($accountId !== null) {
                         // Reaplique status também em duplicatas: o primeiro callback pode ter chegado antes do registro outbound.
-                        self::updateIncoming($pdo, $tenantId, $accountId, $value, $pushJobIds, $eventKey);
+                        self::updateIncoming($pdo, $tenantId, $accountId, $value, $pushJobIds, $mediaAssetIds, $eventKey);
                         if ($isNewEvent&&!empty($account['callback_url']) && !empty($account['callback_secret_box'])) {
                             $stmt = $pdo->prepare('INSERT IGNORE INTO whatsapp_jobs(tenant_id,account_id,kind,idempotency_key,payload)
                                                    VALUES (?,?,"callback",?,?)');
@@ -71,11 +84,15 @@ final class Webhook {
             if ($pdo->inTransaction()) $pdo->rollBack();
             throw $e; // A Meta deve repetir: jamais confirmar evento não gravado
         }
-        if($pushJobIds){
-            $deliver=static function() use($pushJobIds): void {
+        if($pushJobIds||$mediaAssetIds){
+            $deliver=static function() use($pushJobIds,$mediaAssetIds): void {
                 foreach($pushJobIds as $pushJobId){
                     try{$job=WhatsAppFcm::claim((int)$pushJobId);if($job)WhatsAppFcm::process($job);}
                     catch(Throwable $e){error_log('WhatsApp FCM delivery failed: '.get_class($e));}
+                }
+                foreach(array_unique($mediaAssetIds) as $mediaAssetId){
+                    try{WhatsAppMediaStore::processPendingById((int)$mediaAssetId);}
+                    catch(Throwable $e){error_log('WhatsApp media cache failed: '.get_class($e));}
                 }
             };
             if(function_exists('fastcgi_finish_request')){
@@ -85,13 +102,13 @@ final class Webhook {
                 });
             }else{
                 // Shared hosts may use a SAPI without fastcgi_finish_request and no cron.
-                // Send after commit before ACK so inbound notifications are not stranded in the outbox.
+                // Process committed work here so notifications and media are not stranded.
                 $deliver();
             }
         }
         return ['accepted'=>true,'events_saved'=>$saved];
     }
-    private static function updateIncoming(PDO $pdo, int $tenantId, int $accountId, array $value,array &$pushJobIds,string $eventKey): void {
+    private static function updateIncoming(PDO $pdo, int $tenantId, int $accountId, array $value,array &$pushJobIds,array &$mediaAssetIds,string $eventKey): void {
         $names = [];
         foreach (($value['contacts'] ?? []) as $contact) {
             $waId = (string)($contact['wa_id'] ?? '');
@@ -114,6 +131,8 @@ final class Webhook {
             $s = $pdo->prepare('INSERT IGNORE INTO whatsapp_messages(tenant_id,account_id,wa_id,direction,whatsapp_id,message_type,status,payload)
                 VALUES (?,?,?,"inbound",?,?,"received",?)');
             $s->execute([$tenantId,$accountId,$from,$waMessageId,substr((string)($message['type'] ?? 'unknown'),0,40),jsonString($message)]);
+            $mediaAssetId=WhatsAppMediaStore::enqueueFromWebhook($pdo,$tenantId,$accountId,$from,$message);
+            if($mediaAssetId!==null&&$mediaAssetId>0)$mediaAssetIds[]=$mediaAssetId;
             if($s->rowCount()===1){
                 $messageId=(int)$pdo->lastInsertId();
                 $pushJobId=WhatsAppFcm::enqueue($pdo,$tenantId,$accountId,$messageId,$from);
@@ -126,3 +145,4 @@ final class Webhook {
         }
     }
 }
+

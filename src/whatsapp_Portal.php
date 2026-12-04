@@ -164,7 +164,7 @@ final class WhatsAppPortal {
         session_regenerate_id(true);
         $_SESSION['whatsapp_user_id']=$userId;
         $_SESSION['whatsapp_csrf']=bin2hex(random_bytes(32));
-        self::redirect(($post['destino']??null)==='token'?'/painel/meta#api':'/painel');
+        self::redirect(($post['destino']??null)==='token'?'/painel/meta?secao=api#api':'/painel');
     }
     private static function login(array $post): never {
         self::verifyCsrf($post);
@@ -186,7 +186,7 @@ final class WhatsAppPortal {
         $_SESSION['whatsapp_csrf']=bin2hex(random_bytes(32));
         db()->prepare('UPDATE whatsapp_users SET last_login_at=UTC_TIMESTAMP() WHERE id=?')
             ->execute([$user['id']]);
-        self::redirect(($post['destino']??null)==='token'?'/painel/meta#api':'/painel');
+        self::redirect(($post['destino']??null)==='token'?'/painel/meta?secao=api#api':'/painel');
     }
     private static function user(): ?array {
         self::ensureNumberLimitSchema();
@@ -270,11 +270,11 @@ final class WhatsAppPortal {
             self::show('dashboard',['user'=>$user]);return true;
         }
         if($path==='/entrar') {
-            if(!empty($_SESSION['whatsapp_user_id']))self::redirect(($_GET['destino']??null)==='token'?'/painel/meta#api':'/painel');
+            if(!empty($_SESSION['whatsapp_user_id']))self::redirect(($_GET['destino']??null)==='token'?'/painel/meta?secao=api#api':'/painel');
             self::show('login');return true;
         }
         if($path==='/cadastro') {
-            if(!empty($_SESSION['whatsapp_user_id']))self::redirect(($_GET['destino']??null)==='token'?'/painel/meta#api':'/painel');
+            if(!empty($_SESSION['whatsapp_user_id']))self::redirect(($_GET['destino']??null)==='token'?'/painel/meta?secao=api#api':'/painel');
             $selected=(string)($_GET['plano']??'');
             self::show('register',['selected'=>$selected]);return true;
         }

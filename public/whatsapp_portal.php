@@ -210,7 +210,7 @@ header('X-Robots-Tag: '.($mode==='landing'?'index, follow':'noindex, nofollow'))
  <span class="badge <?=($user['subscription_status']??'')==='active'?'':'badge-pending'?>"><?=($user['subscription_status']??'')==='active'?'Assinatura ativa':'Aguardando ativação'?></span></div>
  <article class="dash-panel" style="border-color:#a8dfc7">
    <h2>Seu token ZapAPI</h2><p>Consulte seu token de integração nas configurações da sua empresa.</p>
-   <a class="btn btn-dark" href="/painel/meta#api">Ver meu token →</a>
+   <a class="btn btn-dark" href="/painel/meta?secao=api#api">Ver meu token →</a>
   </article>
  <div class="dash-grid">
   <article class="metric"><small>Plano selecionado</small><strong><?=whatsappE($user['plan_title']??'Não configurado')?></strong><small><?=whatsappE(WhatsAppPortal::money((int)($user['price_cents_snapshot']??0)))?> /mês · proposta</small></article>

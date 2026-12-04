@@ -36,7 +36,11 @@ final class WhatsAppMcp {
             $raw=file_get_contents('php://input',false,null,0,$max+1);
             if(!is_string($raw)||strlen($raw)>$max)self::httpError(413,'MCP request too large.');
             try{$request=json_decode($raw,true,64,JSON_THROW_ON_ERROR);}
-            catch(JsonException $e){self::send(400,['jsonrpc'=>'2.0','id'=>null,'error'=>['code'=>-32700,'message'=>'Parse error']],null);}
+            catch(JsonException $e){if(class_exists('WhatsAppIntegrationAudit',false))WhatsAppIntegrationAudit::captureUnreadableBody($raw);self::send(400,['jsonrpc'=>'2.0','id'=>null,'error'=>['code'=>-32700,'message'=>'Parse error']],null);}
+            $requestMethod=is_array($request)&&is_string($request['method']??null)?$request['method']:'';
+            $requestParams=is_array($request)&&is_array($request['params']??null)?$request['params']:[];
+            $toolName=$requestMethod==='tools/call'&&is_string($requestParams['name']??null)?$requestParams['name']:null;
+            if(is_array($request)&&class_exists('WhatsAppIntegrationAudit',false))WhatsAppIntegrationAudit::captureRequestPayload($request,$requestMethod,$toolName,strlen($raw));
             if(!is_array($request)||array_is_list($request)||($request['jsonrpc']??null)!=='2.0'||!is_string($request['method']??null))
                 self::send(400,['jsonrpc'=>'2.0','id'=>null,'error'=>['code'=>-32600,'message'=>'Invalid Request']],null);
 
@@ -49,6 +53,7 @@ final class WhatsAppMcp {
             if($methodName==='notifications/initialized'||$methodName==='notifications/cancelled'){
                 if(array_key_exists('id',$request))self::send(400,['jsonrpc'=>'2.0','id'=>$request['id'],'error'=>['code'=>-32600,'message'=>'Notification must not include an id']],$version);
                 if($version===self::MODERN)self::send(400,['jsonrpc'=>'2.0','id'=>null,'error'=>['code'=>-32600,'message'=>'Client notifications are not supported in this protocol version']],$version);
+                if(class_exists('WhatsAppIntegrationAudit',false))WhatsAppIntegrationAudit::setResponse(202,['accepted'=>true]);
                 http_response_code(202);header_remove('Content-Type');return true;
             }
             if((!is_string($request['id']??null)&&!is_int($request['id']??null))||($request['id']??null)===null)
@@ -255,11 +260,13 @@ final class WhatsAppMcp {
         return $result;
     }
     private static function send(int $status,array $body,?string $version): never {
+        if(class_exists('WhatsAppIntegrationAudit',false))WhatsAppIntegrationAudit::setResponse($status,$body);
         http_response_code($status);header('Content-Type: application/json; charset=utf-8');header('Cache-Control: no-store');
         if($version!==null)header('MCP-Protocol-Version: '.$version);
         echo jsonString($body);exit;
     }
     private static function httpError(int $status,string $message): never {
+        if(class_exists('WhatsAppIntegrationAudit',false))WhatsAppIntegrationAudit::setResponse($status,['error'=>$message]);
         http_response_code($status);header('Content-Type: application/json; charset=utf-8');header('Cache-Control: no-store');
         echo jsonString(['error'=>$message]);exit;
     }

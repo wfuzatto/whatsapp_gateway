@@ -92,6 +92,11 @@ label small{display:block;font-weight:450;color:#799086;font-size:.76rem;margin-
 .status.REJECTED,.status.PAUSED{background:#ffebeb;color:#a23c3c}
 .status.PENDING,.status.IN_REVIEW{background:#fff0d6;color:#8a5c08}
 .details{border:1px solid #e2ece6;border-radius:12px;padding:15px;background:#fafdfb;margin-top:16px}
+.audit-record{border:1px solid #e0ebe4;border-radius:12px;padding:15px;margin-top:12px;background:#fff}
+.audit-record summary{display:flex;flex-wrap:wrap;gap:9px;align-items:center}
+.audit-record pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;background:#f3f8f5;border-radius:8px;padding:12px;font-size:.76rem}
+.audit-meta{display:flex;flex-wrap:wrap;gap:8px 16px;color:#627a6e;font-size:.78rem;margin-top:10px}
+.audit-filter{display:grid;grid-template-columns:minmax(180px,1fr) minmax(180px,1fr) auto;gap:12px;align-items:end;margin-bottom:15px}
 summary{font-size:.9rem;font-weight:800;cursor:pointer}
 details[open] summary{margin-bottom:15px}
 .api-scope-grid{border:1px solid #dbe8e1;border-radius:11px;padding:13px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 14px;margin:0}
@@ -99,6 +104,10 @@ details[open] summary{margin-bottom:15px}
 .api-scope-grid label{display:flex;align-items:flex-start;gap:7px;font-size:.78rem!important;font-weight:600!important;line-height:1.4}
 .api-scope-grid input[type=checkbox]{width:16px;height:16px;flex:0 0 16px;margin:1px 0 0;accent-color:#0b6f52}
 @media(max-width:700px){.api-scope-grid{grid-template-columns:1fr}}
+@media(max-width:700px){.audit-filter{grid-template-columns:1fr}}
+.meta-settings-grid{grid-template-columns:minmax(0,1100px);justify-content:center;gap:16px}
+.meta-settings-grid>.box{grid-column:1}
+.meta-settings-grid>[hidden]{display:none!important}
 .steplist{margin:0;padding-left:20px;color:#4d675c;font-size:.87rem;line-height:1.85}
 hr{border:0;border-top:1px solid #e5eee8;margin:19px 0}
 a.link{color:#087855;text-decoration:underline}
@@ -121,12 +130,12 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 <?php if($flash): ?><div class="notice <?=($flash['type']??'')==='success'?'ok':'bad'?>"><?=metaE($flash['message']??'')?></div><?php endif; ?>
 <?php if($problem): ?><div class="notice bad" role="alert"><?=metaE($problem)?></div><?php endif; ?>
 <?php if(!$active): ?><div class="notice warn">Seu plano ainda não está ativo. O administrador precisa ativar a assinatura antes de conectar números ou enviar templates.</div><?php endif; ?>
-<?php if($oneTimeKey): ?><section class="box" style="margin-bottom:20px;border-color:#8bd7b3"><h2>Chave de API recém-criada — copie agora</h2>
+<?php if($oneTimeKey&&$activeSection==='api'): ?><section class="box" style="margin-bottom:20px;border-color:#8bd7b3"><h2>Chave de API recém-criada — copie agora</h2>
 <p class="help">Por segurança, ela aparece somente nesta tela. Guarde em um gerenciador de senhas; não a envie por e-mail ou a inclua em arquivos públicos.</p>
 <label>Chave secreta <input type="text" readonly value="<?=metaE($oneTimeKey)?>" autocomplete="off"></label>
 </section><?php endif; ?>
-<div class="grid">
-<section class="box" id="conectar">
+<div class="grid meta-settings-grid" data-meta-settings data-section="<?=metaE($activeSection)?>">
+<section class="box" id="conectar" data-meta-section-panel="conectar" <?=$activeSection==='conectar'?'':'hidden'?> >
 <h2>1. Conectar número e WABA</h2>
 <p class="help">Em <a class="link" href="https://developers.facebook.com/apps/" rel="noreferrer">Meta for Developers</a>, abra seu aplicativo WhatsApp e localize WABA ID, Phone Number ID e o token de acesso do usuário de sistema. A plataforma testa as permissões antes de salvar.</p>
 <form class="form" method="post" action="/painel/meta">
@@ -141,8 +150,8 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 </form>
 <div class="notice warn" style="margin-top:17px;margin-bottom:0">O WABA é exclusivo do seu tenant. O plano permite até <?=metaE($user['max_numbers']??0)?> número(s). Não coloque o App Secret na caixa do token.</div>
 </section>
-<section class="box" id="conexoes"><h2>2. Números conectados</h2><p class="help">Somente as conexões do seu ambiente são listadas. Tokens permanecem criptografados no banco.</p>
-<?php if(!$accounts): ?><div class="aside"><b>Nenhum número cadastrado</b><p class="help" style="margin:7px 0 0">Preencha o formulário ao lado. Após validar sua conta na Meta, ela aparecerá aqui.</p></div>
+<section class="box" id="conexoes" data-meta-section-panel="conexoes" <?=$activeSection==='conexoes'?'':'hidden'?>><h2>2. Números conectados</h2><p class="help">Somente as conexões do seu ambiente são listadas. Tokens permanecem criptografados no banco.</p>
+<?php if(!$accounts): ?><div class="aside"><b>Nenhum número cadastrado</b><p class="help" style="margin:7px 0 0">Cadastre um número na seção Número e WABA. Após validar sua conta na Meta, ela aparecerá aqui.</p></div>
 <?php else: ?>
 <?php foreach($accounts as $a): ?>
 <div class="summaryrow"><div>
@@ -150,7 +159,7 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 <small>WABA <span class="number"><?=metaE($a['waba_id'])?></span></small>
 <small>Número ID <span class="number"><?=metaE($a['phone_number_id'])?></span></small>
 </div><div class="buttonrow">
-<a class="btn tiny secondary" href="/painel/meta?conta=<?=rawurlencode((string)$a['id'])?>#templates">Templates</a>
+<a class="btn tiny secondary" href="/painel/meta?conta=<?=rawurlencode((string)$a['id'])?>&amp;secao=templates#templates">Templates</a>
 <form method="post" action="/painel/meta"><input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="check"><input type="hidden" name="account_id" value="<?=metaE($a['id'])?>"><button class="btn tiny light" type="submit">Testar</button></form>
 <form method="post" action="/painel/meta" onsubmit="return confirm('Remover este número da ZapApi? O histórico de mensagens, contatos, campanhas, eventos e credenciais vinculados será apagado. Isso não remove o número da Meta.');"><input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="delete_account"><input type="hidden" name="account_id" value="<?=metaE($a['id'])?>"><input type="hidden" name="confirm_delete" value="1"><button class="btn tiny danger" type="submit">Apagar número</button></form>
 </div></div>
@@ -163,7 +172,7 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 <li>Perfil empresarial e número habilitados na plataforma</li>
 <li>Webhook inscrito para receber eventos da Meta</li></ol></div>
 </section>
-<section class="box span2" id="templates">
+<section class="box span2" id="templates" data-meta-section-panel="templates" <?=$activeSection==='templates'?'':'hidden'?> >
 <h2>3. Criar e enviar template para aprovação</h2>
 <p class="help">O envio utiliza <span class="codeinline">POST /{WABA_ID}/message_templates</span> da Graph API oficial. O retorno geralmente é <strong>PENDING</strong>; somente a Meta decide a aprovação. Templates aprovados poderão ser usados depois no envio de mensagens.</p>
 <?php if(!$accounts): ?><div class="notice warn">Conecte primeiro seu WABA e número para habilitar o editor de templates.</div><?php else: ?>
@@ -197,10 +206,10 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 </form>
 <?php endif; ?>
 </section>
-<section class="box span2" id="aprovacoes">
+<section class="box span2" id="aprovacoes" data-meta-section-panel="aprovacoes" <?=$activeSection==='aprovacoes'?'':'hidden'?> >
 <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
 <div><h2>4. Templates enviados e situação da aprovação</h2><p class="help">A lista é consultada diretamente na Meta e mostra PENDING, APPROVED, REJECTED ou PAUSED quando disponível.</p></div>
-<a class="btn secondary" href="/painel/meta<?= $selected?'?conta='.rawurlencode((string)$selected['id']).'#aprovacoes':'#aprovacoes' ?>">Atualizar status ↻</a></div>
+<a class="btn secondary" href="/painel/meta<?= $selected?'?conta='.rawurlencode((string)$selected['id']).'&amp;secao=aprovacoes#aprovacoes':'?secao=aprovacoes#aprovacoes' ?>">Atualizar status ↻</a></div>
 <?php if($listError): ?><div class="notice bad"><?=metaE($listError)?></div><?php endif; ?>
 <?php if(!$selected): ?><p class="help">Conecte um WABA para consultar os templates.</p>
 <?php elseif(!$list): ?><p class="help">Nenhum template retornado para esta conta.</p>
@@ -214,53 +223,43 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 <?php if(!empty($item['rejected_reason'])): ?><div style="font-size:.77rem;color:#b24a34;margin-top:5px"><?=metaE($item['rejected_reason'])?></div><?php endif; ?></td></tr>
 <?php endforeach; ?></tbody></table></div>
 <?php endif;?>
-<?php if($next && $selected): ?><a class="btn secondary" style="margin-top:16px" href="/painel/meta?conta=<?=rawurlencode((string)$selected['id'])?>&after=<?=rawurlencode($next)?>#aprovacoes">Carregar próxima página</a><?php endif; ?>
+<?php if($next && $selected): ?><a class="btn secondary" style="margin-top:16px" href="/painel/meta?conta=<?=rawurlencode((string)$selected['id'])?>&amp;after=<?=rawurlencode($next)?>&amp;secao=aprovacoes#aprovacoes">Carregar próxima página</a><?php endif; ?>
 </section>
-<section class="box" id="webhooks"><h2>5. Webhooks da Meta</h2>
+<section class="box" id="webhooks" data-meta-section-panel="webhooks" <?=$activeSection==='webhooks'?'':'hidden'?>><h2>5. Webhooks da Meta</h2>
 <?php if(($_GET['webhook_token_saved']??'')==='1'): ?><div class="notice ok" role="status">Token de verificação atualizado. Use exatamente este mesmo valor na configuração de Webhooks da Meta.</div><?php endif; ?>
 <p class="help">Configure os webhooks para que mensagens recebidas, entregas e mudanças de status dos templates cheguem ao gateway.</p>
 <label style="font-size:.82rem;font-weight:750">URL pública de callback
 <input readonly value="https://zapapi.inf.br/webhooks/meta" onclick="this.select()"></label>
-<p class="help" style="margin-top:10px">Na Meta, configure e valide essa URL no <strong>app compartilhado da plataforma</strong>. Os campos globais são administrados separadamente; os IDs e o token de acesso abaixo pertencem a cada WABA/número.</p>
-<div class="aside" style="margin-top:12px"><strong>Campos globais do aplicativo Meta</strong>
-<div class="twocol" style="margin-top:8px">
-<label>Meta App ID<input readonly value="<?=metaE(config('META_APP_ID')?:'Não configurado')?>"></label>
-<label>App Secret<input type="password" readonly value="<?=config('META_APP_SECRET')!==''?'************':''?>" placeholder="<?=config('META_APP_SECRET')!==''?'Configurado no servidor':'Pendente no servidor'?>"></label>
-<div>
-<?php if($canEditGlobalWebhookToken): ?>
-<form method="post" action="/admin/meta" autocomplete="off">
-<input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="meta_app_id" value="<?=metaE($globalMetaSettings['app_id'])?>"><input type="hidden" name="return_to" value="meta_webhooks">
-<label for="metaWebhookVerifyToken">Token de verificação</label>
-<div style="display:flex;gap:8px;align-items:center">
-<input id="metaWebhookVerifyToken" type="password" name="meta_verify_token" required minlength="8" maxlength="128" pattern="[A-Za-z0-9._*~-]+" value="<?=metaE($globalMetaSettings['verify_token'])?>" autocomplete="off" style="flex:1;min-width:0">
-<button class="btn tiny light" type="button" data-webhook-token-toggle aria-controls="metaWebhookVerifyToken" aria-pressed="false">Mostrar</button>
-</div>
-<small style="display:block;margin-top:5px;color:#567065">Mostre para conferir/copiar, ou edite o valor. Use o mesmo token na Meta.</small>
-<button class="btn tiny secondary" type="submit" style="margin-top:9px">Salvar token</button>
+<p class="help" style="margin-top:10px">Cada empresa usa o próprio aplicativo Meta. Configure aqui o App ID e o App Secret deste tenant; os dados ficam isolados dos demais clientes. A URL de callback deve ser cadastrada na configuração de Webhooks do app mostrado nos seus prints.</p>
+<div class="aside" style="margin-top:12px"><strong>Aplicativo Meta deste tenant</strong>
+<form method="post" action="/painel/meta" class="form" autocomplete="off" style="margin-top:10px">
+<input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="save_tenant_meta_app">
+<label>Meta App ID
+<input name="tenant_app_id" required inputmode="numeric" pattern="[0-9]{1,40}" maxlength="40" value="<?=metaE($tenantMetaSettings['app_id'])?>" placeholder="Ex.: 1501868268424646"></label>
+<label>App Secret do tenant
+<input type="password" name="tenant_app_secret" maxlength="256" autocomplete="new-password" placeholder="<?=!empty($tenantMetaSettings['has_secret'])?'Salvo e criptografado; deixe vazio para manter':'Gere um novo na Meta e cole aqui'?>">
+<small>O segredo nunca será exibido novamente. Se foi exposto, redefina-o na Meta e salve o novo valor aqui.</small></label>
+<label>Token de verificação do webhook
+<div style="display:flex;gap:8px;align-items:center"><input id="tenantWebhookVerifyToken" type="password" name="tenant_verify_token" minlength="8" maxlength="128" pattern="[A-Za-z0-9._*~-]+" value="<?=metaE($tenantMetaSettings['verify_token'])?>" autocomplete="off" placeholder="Crie um token e use o mesmo na Meta" style="flex:1;min-width:0"><button class="btn tiny light" type="button" data-webhook-token-toggle aria-controls="tenantWebhookVerifyToken" aria-pressed="false">Mostrar</button></div>
+<small>Opcional: se vazio, continua valendo o token legado do servidor. Para isolar também esta validação, use um token próprio para este tenant.</small></label>
+<button class="btn secondary" type="submit" <?=$active?'':'disabled'?>>Salvar configuração deste tenant</button>
 </form>
-<?php else: ?>
-<label for="metaWebhookVerifyToken">Token de verificação</label>
-<div style="display:flex;gap:8px;align-items:center">
-<input id="metaWebhookVerifyToken" type="password" readonly value="" placeholder="<?=config('META_VERIFY_TOKEN')!==''?'Disponível para superadministrador':'Pendente no servidor'?>" style="flex:1;min-width:0">
-<a class="btn tiny light" href="/admin/meta">Ver/alterar token</a>
-</div>
-<small style="display:block;margin-top:5px;color:#567065">A visualização e alteração exigem uma sessão de superadministrador.</small>
-<?php endif; ?>
-</div>
-<label>Versão da Graph API<input readonly value="<?=metaE(config('GRAPH_VERSION','v27.0'))?>"></label>
-<label>URL base da Graph API<input readonly value="https://graph.facebook.com/"></label>
-<label>Endpoint de callback<input readonly value="https://zapapi.inf.br/webhooks/meta"></label>
-</div>
-<p style="margin:10px 0 0;font-size:.8rem;color:#567065">O App Secret nunca é exibido. O token de verificação é global e só pode ser consultado ou alterado por um superadministrador.</p>
+<?php if(!empty($tenantMetaSettings['configured'])&&!empty($tenantMetaSettings['app_id'])&&empty($tenantMetaSettings['has_secret'])): ?><div class="notice warn" style="margin-top:12px">O App ID foi salvo, mas o App Secret deste tenant ainda não foi configurado. Webhooks deste app serão recusados até salvar o segredo novo.</div><?php elseif(empty($tenantMetaSettings['configured'])): ?><div class="notice warn" style="margin-top:12px">Ainda não há um App ID próprio salvo para esta empresa.</div><?php endif; ?>
+<p style="margin:10px 0 0;font-size:.8rem;color:#567065">Versão da Graph API: <?=metaE(config('GRAPH_VERSION','v27.0'))?> · Callback: <span class="mono">https://zapapi.inf.br/webhooks/meta</span></p>
 </div>
 <div class="aside"><b>Eventos recomendados</b><p class="mono" style="margin:10px 0">messages<br>message_template_status_update<br>message_template_quality_update<br>template_category_update</p><span style="font-size:.78rem;color:#567065">A disponibilidade exata depende das permissões do seu aplicativo e dos campos atuais da Meta.</span></div>
 <?php if($accounts): ?><form method="post" action="/painel/meta" style="margin-top:16px" class="form">
 <input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="subscribe">
-<label>WABA para inscrição <select name="account_id"><?php foreach($accounts as $a): ?><option value="<?=metaE($a['id'])?>"><?=metaE($a['name'].' · '.$a['waba_id'])?></option><?php endforeach; ?></select></label>
+<label>WABA para inscrição <select name="account_id"><?php foreach($accounts as $a): ?><option value="<?=metaE($a['id'])?>" <?=$current && (int)$a['id']===(int)$current['id']?'selected':''?>><?=metaE($a['name'].' · '.$a['waba_id'])?></option><?php endforeach; ?></select></label>
 <button class="btn secondary" type="submit" <?=$active?'':'disabled'?>>Solicitar inscrição do app no WABA</button></form><?php endif; ?>
-<div class="notice warn" style="margin-top:16px;margin-bottom:0">Assine o WABA no mesmo aplicativo cujo App Secret está configurado no servidor. Tokens emitidos por outro aplicativo podem gerar uma assinatura diferente e os eventos serão recusados.</div>
+<?php if($accounts): ?><form method="post" action="/painel/meta" style="margin-top:8px" class="form">
+<input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="check_subscription">
+<label>WABA para verificar <select name="account_id"><?php foreach($accounts as $a): ?><option value="<?=metaE($a['id'])?>" <?=$current && (int)$a['id']===(int)$current['id']?'selected':''?>><?=metaE($a['name'].' · '.$a['waba_id'])?></option><?php endforeach; ?></select></label>
+<button class="btn light" type="submit" <?=$active?'':'disabled'?>>Verificar App ID inscrito</button></form><?php endif; ?>
+<div class="notice warn" style="margin-top:16px;margin-bottom:0">A inscrição do WABA, o App ID e o App Secret precisam pertencer ao mesmo aplicativo deste tenant.</div>
 </section>
-<section class="box" id="api"><h2>6. Chaves de API do seu tenant</h2>
+
+<section class="box" id="api" data-meta-section-panel="api" <?=$activeSection==='api'?'':'hidden'?>><h2>6. Chaves de API do seu tenant</h2>
 <p class="help">O token inicial da ZapAPI é criado automaticamente no cadastro. Consulte ou copie seu token abaixo; ele pertence exclusivamente à sua empresa. Para integrações adicionais, gere tokens limitados a um número e selecione apenas as permissões necessárias.</p>
 <?php if($initialApiToken): ?>
 <div class="notice ok"><strong>Meu token ZapAPI (MCP e API)</strong><p style="margin:6px 0">Validade inicial de 90 dias. A operação exige assinatura ativa e, quando necessário, número conectado.</p>
@@ -288,10 +287,38 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 <small><?=metaE($k['account_name']??'Todo tenant')?> · <?=metaE($k['created_at'])?> · <?=($k['active']?'Ativa':'Revogada')?></small>
 <?php if(($k['credential_type']??'')==='token'): ?><small>Expira: <?=metaE($k['expires_at'])?> · Escopos: <?=metaE(implode(', ',is_array($keyScopes)?$keyScopes:[]))?></small><?php else: ?><small style="color:#9a5a17">Chave legada sem expiração e sem escopos. Substitua por token limitado e revogue esta chave.</small><?php endif; ?></div>
 <?php if($k['active']): ?><form method="post" action="/painel/meta">
-<input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="key_revoke"><input type="hidden" name="credential_type" value="<?=metaE($k['credential_type'])?>"><input type="hidden" name="key_id" value="<?=metaE($k['id'])?>">
+<input type="hidden" name="csrf" value="<?=metaE($csrf)?>"><input type="hidden" name="action" value="key_revoke"><input type="hidden" name="credential_type" value="<?=metaE($k['credential_type'])?>"><input type="hidden" name="key_id" value="<?=metaE($k['id'])?>"><?php if($selected): ?><input type="hidden" name="account_id" value="<?=metaE($selected['id'])?>"><?php endif; ?>
 <button class="btn tiny light" type="submit">Revogar</button></form><?php endif; ?></div><?php endforeach; ?>
 <?php endif; ?>
 <p class="help" style="margin-top:19px">Use o token como <span class="codeinline">Authorization: Bearer wg_...</span>. Endpoint MCP: <span class="codeinline">https://zapapi.inf.br/mcp</span>. <a class="link" href="/mcp-docs">Documentação e exemplos do MCP</a>. O token é independente do token Meta. Tokens REST antigos continuam ativos até revogação; para MCP, gere um novo token com “Conectar via MCP” e revogue as chaves legadas.</p>
+</section>
+<section class="box span2" id="mcp-hook" data-meta-section-panel="mcp_hook" <?=$activeSection==='mcp_hook'?'':'hidden'?>><h2>7. MCP-hook · chamadas recebidas pela ZapAPI</h2>
+<p class="help">Mostra transações autenticadas de outros programas para a API REST e o MCP da ZapAPI: o que foi enviado, qual resposta a ZapAPI devolveu, empresa, credencial, horário e duração. Webhooks da Meta e tráfego interno ZapAPI↔Meta não são registrados nesta tela. Campos de autenticação e segredos são removidos; anexos aparecem apenas como metadados.</p>
+<form class="audit-filter" method="get" action="/painel/meta">
+<input type="hidden" name="secao" value="mcp_hook">
+<label>Número da conta<select name="audit_account_id"><option value="">Todos os números</option><?php foreach($accounts as $a): ?><option value="<?=metaE($a['id'])?>" <?=$auditAccountId===(int)$a['id']?'selected':''?>><?=metaE($a['name'].' · '.$a['phone_number_id'])?></option><?php endforeach; ?></select></label>
+<label>Buscar por operação, integração ou ID<input type="search" name="audit_q" maxlength="100" value="<?=metaE($auditSearch)?>" placeholder="Ex.: messages_send"></label>
+<button class="btn secondary" type="submit">Filtrar</button>
+</form>
+<?php if(!$auditRows): ?><div class="aside"><b>Nenhuma chamada registrada ainda</b><p class="help" style="margin:7px 0 0">Quando um programa chamar a API REST ou o MCP com uma credencial válida deste tenant, a solicitação e a resposta aparecerão aqui.</p></div>
+<?php else: foreach($auditRows as $row):
+    $requestData=json_decode((string)($row['request_payload']??''),true);
+    $responseData=json_decode((string)($row['response_payload']??''),true);
+    $requestPretty=json_encode($requestData,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE)?:'{}';
+    $responsePretty=json_encode($responseData,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE)?:'{}';
+    $timeLabel=(new DateTimeImmutable((string)$row['created_at'],new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('America/Sao_Paulo'))->format('d/m/Y H:i:s');
+    $accountLabel=empty($row['account_id'])?'Sem número específico':'Conta removida · ID '.(string)$row['account_id'];
+    foreach($accounts as $a)if((int)$a['id']===(int)($row['account_id']??0)){$accountLabel=(string)$a['name'].' · '.(string)$a['phone_number_id'];break;}
+?>
+<details class="audit-record"><summary><span class="status <?=$row['http_status']>=200&&$row['http_status']<400?'active':'REJECTED'?>">HTTP <?=metaE($row['http_status'])?></span><span><?=metaE($row['operation'])?></span><span class="mono"><?=metaE($row['credential_name']??'Credencial removida')?></span></summary>
+<div class="audit-meta"><span><b>Recebida:</b> <?=metaE($timeLabel)?></span><span><b>Canal:</b> <?=metaE(strtoupper($row['protocol']))?></span><span><b>Conta:</b> <?=metaE($accountLabel)?></span><span><b>Duração:</b> <?=metaE($row['duration_ms'])?> ms</span><span><b>IP:</b> <?=metaE($row['source_ip']??'indisponível')?></span><span><b>Request ID:</b> <code><?=metaE($row['request_id'])?></code></span></div>
+<?php if(!empty($row['idempotency_key'])): ?><div class="audit-meta"><span><b>Idempotência:</b> <code><?=metaE($row['idempotency_key'])?></code></span></div><?php endif; ?>
+<details style="margin-top:12px"><summary>Entrada enviada à ZapAPI (<?=metaE($row['request_body_bytes'])?> bytes)</summary><pre><?=metaE($requestPretty)?></pre></details>
+<details style="margin-top:10px"><summary>Resposta da ZapAPI</summary><pre><?=metaE($responsePretty)?></pre></details>
+</details>
+<?php endforeach; if(count($auditRows)===50): $last=(int)$auditRows[count($auditRows)-1]['id']; ?>
+<div style="margin-top:16px"><a class="btn secondary" href="/painel/meta?secao=mcp_hook&amp;audit_before_id=<?=$last?>&amp;audit_account_id=<?=metaE($auditAccountId??'')?>&amp;audit_q=<?=rawurlencode($auditSearch)?>">Carregar chamadas anteriores</a></div>
+<?php endif; endif; ?>
 </section>
 </div>
 </main>
@@ -309,5 +336,25 @@ document.addEventListener('click',function(event){
     button.setAttribute('aria-pressed',revealing?'true':'false');
     if(revealing)input.select();
 });
+(function(){
+    const root=document.querySelector('[data-meta-settings]');
+    if(!root)return;
+    const panels=Array.from(root.querySelectorAll('[data-meta-section-panel]'));
+    const links=Array.from(document.querySelectorAll('[data-meta-section-link]'));
+    const valid=new Set(panels.map(panel=>panel.dataset.metaSectionPanel));
+    const querySection=new URLSearchParams(window.location.search).get('secao');
+    const hashSection=window.location.hash.slice(1);
+    const section=valid.has(querySection)?querySection:
+        (valid.has(hashSection)?hashSection:root.dataset.section);
+    if(!valid.has(section))return;
+    root.dataset.section=section;
+    panels.forEach(panel=>{panel.hidden=panel.dataset.metaSectionPanel!==section;});
+    links.forEach(link=>{
+        const current=link.dataset.metaSectionLink===section;
+        link.classList.toggle('is-current',current);
+        if(current)link.setAttribute('aria-current','page');
+        else link.removeAttribute('aria-current');
+    });
+})();
 </script>
 </body></html>

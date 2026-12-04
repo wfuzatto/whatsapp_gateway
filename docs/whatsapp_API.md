@@ -11,7 +11,7 @@ A API serve sistemas externos autenticados por token próprio da ZapApi. O servi
 
 O tenant e o número autorizado vêm do token, nunca de campos enviados no JSON. O `X-WhatsApp-Phone-Id` só é necessário para chaves legadas de tenant com mais de um número; um token novo do painel já é limitado a um número. As chamadas exigem tenant, conta e assinatura ativos.
 
-Tokens limitados permitem até **120 chamadas por minuto**, das quais no máximo **30 operações de escrita por minuto**, por credencial. Excesso retorna HTTP `429` e `Retry-After: 60`. Tokens legados continuam funcionando na REST por compatibilidade, mas não têm escopos nem expiração e não podem autenticar o MCP; substitua-os e revogue-os.
+Cada credencial permite até **1.000.000 de chamadas autenticadas por minuto** na API REST e no MCP. Operações de escrita continuam limitadas separadamente a **30 por minuto por credencial**. Excesso retorna HTTP `429` e `Retry-After: 60`. O painel do superadministrador exibe o total agregado e um gráfico por minuto da última hora; os dados não são separados por endereço IP. Tokens legados continuam funcionando na REST por compatibilidade, mas não têm escopos nem expiração e não podem autenticar o MCP; substitua-os e revogue-os.
 
 ## Permissões
 
@@ -125,11 +125,80 @@ Content-Type: application/json
 Respostas de erro seguem `{"error":"..."}`; falhas da Meta podem incluir `upstream_status`. Trate timeout de envio como incerto e repita com a mesma chave de idempotência.
 
 Webhooks Meta recebidos pelo gateway são autenticados com `X-Hub-Signature-256`. Callbacks de integração já configurados usam `X-Gateway-Signature-256` e `X-Gateway-Event-ID` (HMAC SHA-256). A entrada e a saída do gateway devem usar HTTPS.
+Paginação do histórico: `?before_id=123&limit=50`. APIs Graph usam versão configurável em `GRAPH_VERSION`; recursos comerciais adicionais da Meta exigem permissões e testes próprios.
 
+## Consulta móvel de mídia e fotos
 
-## Estado das conversas no aplicativo Android
+`GET /mobile-api/v1/media/{message_id}` recebe o ID local numérico da mensagem, confere a mensagem e a conta no tenant da sessão e busca o ID Meta apenas no payload privado do servidor. O servidor pede uma URL nova à Graph, informando também o `phone_number_id`, e baixa o binário com o token da conta. Se a URL temporária responder `404`, o servidor consulta o ID Meta novamente e tenta o download mais uma vez. URLs assinadas e tokens nunca são retornados ao APK. Se a própria Meta já não reconhecer o ID de mídia, a API retorna `404`; um arquivo que a Meta removeu não pode ser recuperado por uma nova URL.
 
-`GET /mobile-api/v1/conversations` inclui `conversation_status` (`open` ou `closed`), `closed`, `archived`, `manual_unread` e `pinned`. O estado é lido da conversa vinculada ao tenant da sessão Bearer; campos enviados pelo APK não escolhem tenant nem autorizam conta/conversa. O fechamento segue a regra da central web: uma nova mensagem recebida depois de `closed_at` volta a ser apresentada como aberta. Conversas arquivadas aparecem exclusivamente em Arquivadas; Não lidas usa a marcação manual do painel.
+`GET /mobile-api/v1/conversations` inclui `has_photo` e `photo_version` derivados das fotos do contato guardadas pelo painel web. Quando `has_photo=true`, o APK pode buscar os bytes em `GET /mobile-api/v1/contacts/{account_id}-{phone}/photo` usando o mesmo Bearer. A consulta é restrita ao tenant da sessão e serve a foto em cache privado, sem URL da Meta.
 
+## Correlação de mensagens móveis
 
-`POST /mobile-api/v1/conversations/{account_id}-{phone}/actions` aceita `archive`, `unarchive`, `rename`, `close`, `reopen`, `unread`, `pin` e `unpin`. `rename` também exige `display_name`. O backend valida a conta e a conversa dentro do tenant da sessão Bearer. A rota existente `/read` limpa a marcação manual de não lida quando o operador abre a conversa, seguindo o comportamento do painel.
+`POST /mobile-api/v1/conversations/{account_id}-{phone}/messages` envia texto e `POST /mobile-api/v1/conversations/{account_id}-{phone}/templates` envia template aprovado. Em ambos, a resposta distingue o ID local da mensagem do WAMID retornado pela Meta:
+
+```json
+{"id":"456789","whatsapp_id":"wamid.HBg...","status":"accepted"}
+```
+
+`id` é o ID local numérico (representado como string, igual ao campo `id` do histórico) e deve ser usado no polling. `whatsapp_id` é o identificador da mensagem na Meta. Cada item de `GET /mobile-api/v1/conversations/{account_id}-{phone}/messages` também inclui `whatsapp_id` (string ou `null`), lido da mesma linha de mensagem dentro do tenant, conta e conversa autenticados. Assim, o APK pode reconciliar por `id` local e usar o WAMID para correlacionar o retorno do POST com o histórico sem expor payload privado.
+
+Exemplo de texto:
+
+```http
+POST /mobile-api/v1/conversations/123-5511999999999/messages
+Authorization: Bearer za_<sessão ZapAPI>
+Content-Type: application/json
+
+{"text":"Olá!"}
+```
+
+Envios aceitos podem aparecer inicialmente com `status="accepted"`; os eventos posteriores da Meta atualizam o status da mesma mensagem local, correlacionada pelo WAMID. O cliente deve manter a mensagem pendente nesse estado e continuar consultando o histórico.
+
+## Envio móvel de mídia (ZapAPI)
+
+O APK usa somente a sessão ZapAPI. A rota abaixo resolve a conta e a conversa pelo par `account_id-phone` e confirma ambos dentro do tenant autenticado. Nenhum `tenant_id`, token Meta ou URL Meta deve ser enviado pelo app.
+
+```http
+POST /mobile-api/v1/conversations/{account_id}-{phone}/media
+Authorization: Bearer za_<sessão ZapAPI>
+Idempotency-Key: <chave única desta tentativa>
+Content-Type: multipart/form-data
+```
+
+Partes multipart:
+
+| Parte | Obrigatória | Uso |
+|---|---|---|
+| `file` | Sim | Arquivo binário; MIME real e extensão precisam corresponder. |
+| `caption` | Não | Legenda de até 1.024 caracteres; aceita imagem, vídeo e documento. |
+| `type` | Não | Valores: `image`, `audio`, `video`, `document`, `sticker`. Se omitido, o servidor identifica o tipo pelo arquivo. Use `sticker` para WebP enviado como figurinha. |
+| `gif_playback` | Não | `true` para MP4 compatível enviado como GIF; válido somente para vídeo MP4. |
+
+Envie os pares filename/MIME: `.jpg` ou `.jpeg`/`image/jpeg`, `.png`/`image/png`, `.webp`/`image/webp`; `.aac`/`audio/aac`, `.amr`/`audio/amr`, `.mp3`/`audio/mpeg`, `.m4a`/`audio/mp4`, `.ogg`/`audio/ogg` (codec Opus); `.mp4`/`video/mp4`, `.3gp`/`video/3gpp`; e `.txt`/`text/plain`, `.xls`/`application/vnd.ms-excel`, `.xlsx`/`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, `.doc`/`application/msword`, `.docx`/`application/vnd.openxmlformats-officedocument.wordprocessingml.document`, `.ppt`/`application/vnd.ms-powerpoint`, `.pptx`/`application/vnd.openxmlformats-officedocument.presentationml.presentation`, `.pdf`/`application/pdf`. O servidor confirma MIME pelo conteúdo e compara a extensão.
+
+O limite é 5 MiB para imagens JPEG/PNG/WebP estático, 16 MiB para áudio e vídeo, 100 MiB para documentos e 100 KiB para sticker WebP estático ou 500 KiB para animado. Stickers devem medir até 512 × 512 pixels. O limite também respeita `MAX_UPLOAD_BYTES`, `upload_max_filesize` e `post_max_size` do PHP.
+
+`Idempotency-Key` é obrigatório: use de 8 a 128 caracteres ASCII (`A-Z`, `a-z`, `0-9`, `.`, `_`, `:`, `-`); UUID v4 é recomendado. Configure `upload_max_filesize` com o limite desejado e `post_max_size` um pouco acima para incluir o overhead multipart (por exemplo, 110 MiB para arquivos de até 100 MiB).
+
+Stickers estáticos e animados em WebP são aceitos diretamente; o app precisa enviar WebP válido com `type=sticker` (estático até 100 KiB; animado até 500 KiB; ambos até 512 × 512). GIF bruto (`image/gif`, `.gif`) não é aceito e não é convertido pelo backend. Para exibição compatível como GIF, converta no app para MP4 H.264/AAC, envie `file` com nome `.mp4` e MIME `video/mp4`, `type=video` e `gif_playback=true`.
+
+Exemplo de envio de imagem:
+
+```bash
+curl 'https://zapapi.inf.br/mobile-api/v1/conversations/123-5511999999999/media' \
+  -H 'Authorization: Bearer za_<sessão ZapAPI>' \
+  -H 'Idempotency-Key: 8c818e66-5673-4a6d-a8e7-7af11cf61670' \
+  -F 'file=@foto.jpg;type=image/jpeg' \
+  -F 'caption=Segue a foto'
+```
+
+Resposta aceita:
+
+```json
+{"id":"456789","status":"accepted","type":"image"}
+```
+
+`id` é o ID local numérico da mensagem, usado em `GET /mobile-api/v1/conversations/{account_id}-{phone}/messages?after_id=...&ids=...` para polling de status. A resposta não inclui o ID da mídia Meta. Repetir a mesma chave com o mesmo conteúdo devolve a resposta original; a mesma chave com conteúdo diferente retorna `409`. Para uma tentativa cujo resultado ficou incerto, consulte a conversa antes de tentar novamente com uma chave nova. Se a tentativa falhar antes de ser aceita, corrija o problema e use também uma chave nova.
+
+Cada item de `GET /mobile-api/v1/conversations/{account_id}-{phone}/messages` inclui `gif_playback` booleano. Ele é `true` somente quando a mensagem de vídeo foi enviada com essa opção, permitindo ao APK repetir o MP4 como GIF sem receber o payload privado da Meta.

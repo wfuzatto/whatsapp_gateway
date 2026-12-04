@@ -2,12 +2,41 @@
 declare(strict_types=1);
 require_once __DIR__.'/whatsapp_Portal.php';
 require_once __DIR__.'/whatsapp_Graph.php';
+require_once __DIR__.'/whatsapp_TenantMetaApp.php';
 
 /**
  * Integracao Meta para usuario proprietario de um tenant ativo.
  * Credenciais Meta NUNCA sao retornadas ao navegador depois de gravadas.
  */
 final class WhatsAppMetaPanel {
+    private const SETTINGS_SECTIONS = [
+        'conectar'=>'conectar',
+        'conexoes'=>'conexoes',
+        'templates'=>'templates',
+        'aprovacoes'=>'aprovacoes',
+        'webhooks'=>'webhooks',
+        'api'=>'api',
+        'mcp_hook'=>'mcp_hook'
+    ];
+
+    private static function sectionForAction(string $action): string {
+        return match($action){
+            'connect'=>'conectar',
+            'delete_account','check'=>'conexoes',
+            'check_subscription'=>'webhooks',
+            'save_tenant_meta_app'=>'webhooks',
+            'submit'=>'templates',
+            'subscribe'=>'webhooks',
+            'key_create','key_revoke'=>'api',
+            default=>'conectar'
+        };
+    }
+
+    private static function safeAccountId(mixed $value): int {
+        if(is_int($value))return $value>0?$value:0;
+        return is_string($value)&&ctype_digit($value)?(int)$value:0;
+    }
+
     private static function currentUser(): array {
         WhatsAppPortal::csrf();
         WhatsAppPortal::ensureNumberLimitSchema();
@@ -59,7 +88,14 @@ final class WhatsAppMetaPanel {
     }
     private static function flash(string $msg,string $type='success'): never {
         $_SESSION['whatsapp_meta_flash']=['message'=>$msg,'type'=>$type];
-        header('Location: /painel/meta',true,303);exit;
+        $action=(string)($_POST['action']??'');
+        $section=self::sectionForAction($action);
+        $query=['secao'=>$section];
+        if($action!=='delete_account'){
+            $accountId=self::safeAccountId($_POST['account_id']??null);
+            if($accountId>0)$query['conta']=(string)$accountId;
+        }
+        header('Location: /painel/meta?'.http_build_query($query).'#'.$section,true,303);exit;
     }
     /**
      * A Meta frequentemente retorna apenas "Invalid parameter" em error.message.
@@ -403,6 +439,45 @@ final class WhatsAppMetaPanel {
         audit((int)$a['id'],'meta.webhook.subscribe',['waba_id'=>$a['waba_id']]);
         self::flash('Solicitação de inscrição no webhook enviada à Meta. Confira no painel da Meta.');
     }
+    private static function checkSubscription(array $user,array $post): never {
+        self::active($user);
+        $a=self::account((int)$user['tenant_id'],self::accountId($post));
+        $result=Graph::call($a,'GET',$a['waba_id'].'/subscribed_apps');
+        $tenantApp=WhatsAppTenantMetaApp::forTenant((int)$user['tenant_id']);
+        $expected=$tenantApp['configured']?$tenantApp['app_id']:config('META_APP_ID');
+        $appIds=[];
+        foreach(($result['data']??[]) as $item) {
+            if(!is_array($item))continue;
+            $app=$item['whatsapp_business_api_data']??[];
+            $appId=is_array($app)?($app['id']??null):null;
+            if(!is_string($appId)&&!is_int($appId))$appId=$item['id']??null;
+            if((is_string($appId)||is_int($appId))&&preg_match('/^[0-9]{1,40}$/D',(string)$appId))
+                $appIds[]=(string)$appId;
+        }
+        $appIds=array_values(array_unique($appIds));
+        if($expected!==''&&in_array($expected,$appIds,true))
+            self::flash('Confirmado: esta WABA está inscrita no App ID deste tenant ('.$expected.').');
+        elseif($appIds)
+            self::flash('A WABA está inscrita em outro App ID ('.implode(', ',$appIds).'), diferente do app configurado para este tenant ('.($expected!==''?$expected:'não configurado').'). Confira o token Meta da conexão e solicite a inscrição novamente.','error');
+        else
+            self::flash('A Meta não retornou um App ID inscrito para esta WABA. Inscreva o app da plataforma e tente novamente.','error');
+    }
+    private static function saveTenantMetaApp(array $user,array $post): never {
+        self::active($user);
+        $tenantId=(int)$user['tenant_id'];
+        $appId=self::field($post,'tenant_app_id',40);
+        $secret=self::field($post,'tenant_app_secret',256);
+        $verify=self::field($post,'tenant_verify_token',128);
+        $hadSecret=WhatsAppTenantMetaApp::forTenant($tenantId)['has_secret'];
+        WhatsAppTenantMetaApp::save($tenantId,$appId,$secret,$verify);
+        $details=jsonString(['app_id'=>$appId,'app_secret_updated'=>$secret!=='',
+            'app_secret_previously_configured'=>$hadSecret,'verify_token_updated'=>$verify!=='']);
+        db()->prepare('INSERT INTO whatsapp_audit_logs(tenant_id,account_id,action,details)
+            VALUES (?,NULL,"meta.tenant_app.updated",?)')->execute([$tenantId,$details]);
+        self::flash($secret!==''?'Aplicativo Meta deste tenant salvo; o App Secret foi armazenado criptografado.':
+            'App ID deste tenant salvo. O App Secret existente foi mantido.');
+    }
+
     private static function createKey(array $user,array $post): never {
         self::active($user);
         $name=self::field($post,'key_name',100);
@@ -446,13 +521,17 @@ final class WhatsAppMetaPanel {
         WhatsAppApiSecurity::provisionDefaultToken($tenantId);
         $initialApiToken=WhatsAppApiSecurity::readDefaultToken($tenantId);
         $accounts=self::listAccounts($tenantId);
-        $selectedId=(int)($vars['draft']['account_id']??($_GET['conta']??0));
+        $sectionCandidate=$vars['section']??($_GET['secao']??'conectar');
+        $activeSection=is_string($sectionCandidate)&&isset(self::SETTINGS_SECTIONS[$sectionCandidate])
+            ?$sectionCandidate:'conectar';
+        $selectedId=self::safeAccountId($vars['draft']['account_id']??null);
+        if(!$selectedId)$selectedId=self::safeAccountId($vars['account_id']??($_GET['conta']??null));
         if(!$selectedId && $accounts)$selectedId=(int)$accounts[0]['id'];
         $current=null;
         foreach($accounts as $a)if((int)$a['id']===$selectedId)$current=$a;
         $templateData=['data'=>[]];
         $listError=null;
-        if($current){
+        if($current&&in_array($activeSection,['templates','aprovacoes'],true)){
             try{
                 $after=(string)($_GET['after']??'');
                 if(strlen($after)>600)$after='';
@@ -473,15 +552,32 @@ final class WhatsAppMetaPanel {
             WHERE k.tenant_id=? ORDER BY k.id DESC LIMIT 50');
         $tokensSt->execute([$tenantId]);$keys=array_merge($keys,$tokensSt->fetchAll());
         usort($keys,static fn($a,$b)=>strcmp((string)$b['created_at'],(string)$a['created_at']));
+        $auditRows=[];
+        $auditBefore=self::safeAccountId($_GET['audit_before_id']??null);
+        $auditAccountId=self::safeAccountId($_GET['audit_account_id']??null);
+        if($auditAccountId&&!in_array($auditAccountId,array_map(static fn($a)=>(int)$a['id'],$accounts),true))$auditAccountId=null;
+        $auditSearch=isset($_GET['audit_q'])&&is_string($_GET['audit_q'])?substr(trim($_GET['audit_q']),0,100):'';
+        if($activeSection==='mcp_hook'){
+            WhatsAppIntegrationAudit::ensureSchema();
+            $where=['tenant_id=?'];$params=[$tenantId];
+            if($auditAccountId){$where[]='account_id=?';$params[]=$auditAccountId;}
+            if($auditBefore){$where[]='id<?';$params[]=$auditBefore;}
+            if($auditSearch!==''){
+                $where[]='(request_id LIKE ? OR credential_name LIKE ? OR endpoint LIKE ? OR operation LIKE ?)';
+                $like='%'.$auditSearch.'%';array_push($params,$like,$like,$like,$like);
+            }
+            $stmt=db()->prepare('SELECT id,request_id,account_id,credential_type,credential_name,protocol,http_method,
+                endpoint,operation,http_status,duration_ms,source_ip,user_agent,idempotency_key,request_body_bytes,
+                request_payload,response_payload,created_at FROM whatsapp_integration_requests WHERE '.implode(' AND ',$where).' ORDER BY id DESC LIMIT 50');
+            $stmt->execute($params);$auditRows=$stmt->fetchAll();
+        }
         $flash=$_SESSION['whatsapp_meta_flash']??null;
         unset($_SESSION['whatsapp_meta_flash']);
         $oneTimeKey=$_SESSION['whatsapp_meta_one_time_key']??null;
         unset($_SESSION['whatsapp_meta_one_time_key']);
         $csrf=WhatsAppPortal::csrf();
-        $globalMetaSettings=WhatsAppInstaller::currentAdminMetaSettings();
-        $canEditGlobalWebhookToken=$globalMetaSettings!==null &&
-            (bool)preg_match('/^[0-9]{1,40}$/D',(string)($globalMetaSettings['app_id']??'')) &&
-            !empty($globalMetaSettings['app_secret_configured']);
+        $tenantMetaSettings=WhatsAppTenantMetaApp::forTenant($tenantId);
+        $sidebarMetaSection=$activeSection;
         if(!defined('WHATSAPP_META_PANEL_VIEW'))define('WHATSAPP_META_PANEL_VIEW',true);
         require dirname(__DIR__).'/public/whatsapp_meta_panel.php';
     }
@@ -498,6 +594,8 @@ final class WhatsAppMetaPanel {
                     case 'submit':self::submitTemplate($user,$_POST);
                     case 'check':self::statusCheck($user,$_POST);
                     case 'subscribe':self::subscribe($user,$_POST);
+                    case 'check_subscription':self::checkSubscription($user,$_POST);
+                    case 'save_tenant_meta_app':self::saveTenantMetaApp($user,$_POST);
                     case 'key_create':self::createKey($user,$_POST);
                     case 'key_revoke':self::revokeKey($user,$_POST);
                     default:throw new HttpError('Ação desconhecida.',422);
@@ -513,19 +611,34 @@ final class WhatsAppMetaPanel {
             }
             try{
                 $user=self::currentUser();
-                self::render($user,['error'=>$e->getMessage(),'draft'=>self::draftFromPost()]);
+                self::render($user,[
+                    'error'=>$e->getMessage(),
+                    'draft'=>self::draftFromPost(),
+                    'section'=>self::sectionForAction((string)($_POST['action']??'')),
+                    'account_id'=>$_POST['account_id']??null
+                ]);
             }catch(Throwable $ignored){response($e->httpStatus,['error'=>$e->getMessage()]);}
             return true;
         }catch(MetaFailure $e){
             http_response_code(422);
             $user=self::currentUser();
-            self::render($user,['error'=>self::metaError($e)->getMessage(),'draft'=>self::draftFromPost()]);
+            self::render($user,[
+                'error'=>self::metaError($e)->getMessage(),
+                'draft'=>self::draftFromPost(),
+                'section'=>self::sectionForAction((string)($_POST['action']??'')),
+                'account_id'=>$_POST['account_id']??null
+            ]);
             return true;
         }catch(Throwable $e){
             error_log('Meta panel failure: '.get_class($e));
             http_response_code(503);
             try{$user=self::currentUser();self::render($user,
-                ['error'=>'Não foi possível concluir a operação. Verifique a conexão e tente novamente.', 'draft'=>self::draftFromPost()]);}
+                [
+                    'error'=>'Não foi possível concluir a operação. Verifique a conexão e tente novamente.',
+                    'draft'=>self::draftFromPost(),
+                    'section'=>self::sectionForAction((string)($_POST['action']??'')),
+                    'account_id'=>$_POST['account_id']??null
+                ]);}
             catch(Throwable $ignored){response(503,['error'=>'Erro interno']);}
             return true;
         }

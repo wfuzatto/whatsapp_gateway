@@ -161,7 +161,7 @@ final class WhatsAppInstaller {
             'GRAPH_VERSION'=>$graphVersion
         ]);
         if(($post['return_to']??'')==='meta_webhooks')
-            self::redirect('/painel/meta?webhook_token_saved=1#webhooks');
+            self::redirect('/painel/meta?webhook_token_saved=1&secao=webhooks#webhooks');
         self::redirect('/admin/meta?saved=1');
     }
     private static function redirect(string $path): never {
@@ -226,7 +226,7 @@ final class WhatsAppInstaller {
         if(!is_string($sql))throw new RuntimeException('Esquema SQL indisponível');
         preg_match_all('/CREATE TABLE (?:IF NOT EXISTS )?whatsapp_[a-z_]+\s*\(.*?\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;/s',
             $sql,$statements);
-        if(count($statements[0])!==19)
+        if(count($statements[0])!==22)
             throw new RuntimeException('Esquema incompatível com o instalador');
         foreach($statements[0] as $statement) {
             $statement=preg_replace('/^CREATE TABLE /','CREATE TABLE IF NOT EXISTS ',$statement,1);
@@ -390,7 +390,44 @@ final class WhatsAppInstaller {
             ORDER BY (s.status='pending_activation') DESC,s.id DESC LIMIT 100");
         $subs=$s->fetchAll();
         $counts=db()->query("SELECT status,COUNT(*) AS amount FROM whatsapp_subscriptions GROUP BY status")->fetchAll();
-        return ['subscriptions'=>$subs,'counts'=>$counts];
+        return ['subscriptions'=>$subs,'counts'=>$counts,'apiRequestUsage'=>self::apiRequestUsageLastHour()];
+    }
+    private static function apiRequestUsageLastHour(): array {
+        WhatsAppApiSecurity::ensureSchema();
+        $currentMinute=intdiv(time(),60)*60;
+        $firstMinute=$currentMinute-(59*60);
+        $lastMinuteExclusive=$currentMinute+60;
+        $startUtc=gmdate('Y-m-d H:i:00',$firstMinute);
+        $endUtc=gmdate('Y-m-d H:i:00',$lastMinuteExclusive);
+
+        $query=db()->prepare("SELECT window_start,SUM(request_count) AS amount
+            FROM whatsapp_api_rate_limits
+            WHERE bucket='request' AND window_start>=? AND window_start<?
+            GROUP BY window_start");
+        $query->execute([$startUtc,$endUtc]);
+        $counts=[];
+        foreach($query->fetchAll() as $row)$counts[(string)$row['window_start']]=(int)$row['amount'];
+
+        $timezone=new DateTimeZone('America/Sao_Paulo');
+        $points=[];$total=0;$peak=0;
+        for($minute=$firstMinute;$minute<=$currentMinute;$minute+=60){
+            $bucket=gmdate('Y-m-d H:i:00',$minute);
+            $amount=$counts[$bucket]??0;
+            $localTime=(new DateTimeImmutable('@'.$minute))->setTimezone($timezone);
+            $points[]=[
+                'label'=>$localTime->format('H:i'),
+                'title'=>$localTime->format('d/m H:i').' · '.number_format($amount,0,',','.').' requisições',
+                'count'=>$amount
+            ];
+            $total+=$amount;$peak=max($peak,$amount);
+        }
+        return [
+            'total'=>$total,
+            'peak'=>$peak,
+            'limit'=>WhatsAppApiSecurity::REQUEST_LIMIT_PER_MINUTE,
+            'points'=>$points,
+            'refreshedAt'=>(new DateTimeImmutable('now',$timezone))->format('H:i:s')
+        ];
     }
     public static function route(string $path,string $method): bool {
         if(!in_array($path,['/install','/admin','/admin/entrar','/admin/sair','/admin/assinatura','/admin/meta'],true))

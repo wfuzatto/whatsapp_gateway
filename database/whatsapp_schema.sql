@@ -17,6 +17,14 @@ CREATE TABLE whatsapp_wabas (
   UNIQUE KEY uq_tenant_waba (tenant_id,waba_id),
   FOREIGN KEY (tenant_id) REFERENCES whatsapp_tenants(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE whatsapp_tenant_meta_apps (
+  tenant_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+  app_id VARCHAR(40) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  app_secret_box TEXT DEFAULT NULL,
+  verify_token_box TEXT DEFAULT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (tenant_id) REFERENCES whatsapp_tenants(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE whatsapp_accounts (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   tenant_id BIGINT UNSIGNED NOT NULL,
@@ -78,6 +86,29 @@ CREATE TABLE whatsapp_messages (
   INDEX idx_conversation (tenant_id,account_id,wa_id,created_at),
   FOREIGN KEY (tenant_id,account_id) REFERENCES whatsapp_accounts(tenant_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE whatsapp_media_assets (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  account_id BIGINT UNSIGNED NOT NULL,
+  wa_id VARCHAR(32) NOT NULL,
+  whatsapp_id VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  media_id VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  status ENUM('pending','processing','retry','ready','failed') NOT NULL DEFAULT 'pending',
+  storage_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  mime_type VARCHAR(120) DEFAULT NULL,
+  file_size BIGINT UNSIGNED DEFAULT NULL,
+  sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  locked_at DATETIME DEFAULT NULL,
+  last_error VARCHAR(1000) DEFAULT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_media_asset (account_id,media_id),
+  INDEX idx_media_asset_claim (status,next_attempt_at,id),
+  INDEX idx_media_asset_conversation (tenant_id,account_id,wa_id,created_at),
+  FOREIGN KEY (tenant_id,account_id) REFERENCES whatsapp_accounts(tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE whatsapp_webhook_events (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   tenant_id BIGINT UNSIGNED NOT NULL,
@@ -133,6 +164,33 @@ CREATE TABLE whatsapp_audit_logs (
   INDEX idx_audit (tenant_id,account_id,created_at),
   FOREIGN KEY (tenant_id) REFERENCES whatsapp_tenants(id),
   FOREIGN KEY (tenant_id,account_id) REFERENCES whatsapp_accounts(tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE whatsapp_integration_requests (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  request_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  account_id BIGINT UNSIGNED DEFAULT NULL,
+  credential_type VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  credential_id BIGINT UNSIGNED DEFAULT NULL,
+  credential_name VARCHAR(120) DEFAULT NULL,
+  protocol ENUM('rest','mcp') NOT NULL,
+  http_method VARCHAR(10) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  endpoint VARCHAR(255) NOT NULL,
+  operation VARCHAR(160) NOT NULL,
+  http_status SMALLINT UNSIGNED NOT NULL DEFAULT 500,
+  duration_ms INT UNSIGNED NOT NULL DEFAULT 0,
+  source_ip VARCHAR(45) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  user_agent VARCHAR(255) DEFAULT NULL,
+  idempotency_key VARCHAR(180) DEFAULT NULL,
+  request_body_bytes BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  request_payload JSON DEFAULT NULL,
+  response_payload JSON DEFAULT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_integration_request_id (request_id),
+  INDEX idx_integration_tenant_time (tenant_id,created_at,id),
+  INDEX idx_integration_account_time (tenant_id,account_id,created_at,id),
+  INDEX idx_integration_credential_time (tenant_id,credential_type,credential_id,created_at),
+  FOREIGN KEY (tenant_id) REFERENCES whatsapp_tenants(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- Portal comercial e autoatendimento. Os valores abaixo SAO SUGESTOES comerciais,
@@ -201,10 +259,10 @@ CREATE TABLE whatsapp_conversations (
   wa_id VARCHAR(32) NOT NULL,
   status ENUM('open','closed') NOT NULL DEFAULT 'open',
   closed_at DATETIME DEFAULT NULL,
+  last_read_at DATETIME DEFAULT NULL,
   archived_at DATETIME DEFAULT NULL,
   pinned_at DATETIME(6) DEFAULT NULL,
   manual_unread TINYINT(1) NOT NULL DEFAULT 0,
-  last_read_at DATETIME DEFAULT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_conversation (account_id,wa_id),
