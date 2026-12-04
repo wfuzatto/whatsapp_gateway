@@ -398,10 +398,9 @@ $s=$pdo->prepare("SELECT tenant_id FROM whatsapp_mobile_sessions WHERE token_has
 $s->execute([hash("sha256",$token)]);
 $tenantId=(int)$s->fetchColumn();
 if($tenantId<1)throw new RuntimeException("Mobile session tenant not found");
-$pdo->beginTransaction();
-$pdo->prepare("UPDATE whatsapp_tenants SET status=? WHERE id=?")
-    ->execute(["suspended",$tenantId]);
-$pdo->commit();
+$update=$pdo->prepare("UPDATE whatsapp_tenants SET status=? WHERE id=?");
+$update->execute(["suspended",$tenantId]);
+if($update->rowCount()!==1)throw new RuntimeException("Tenant suspend update did not affect one row");
 $check=$pdo->prepare("SELECT status FROM whatsapp_tenants WHERE id=?");
 $check->execute([$tenantId]);
 $localStatus=$check->fetchColumn();
