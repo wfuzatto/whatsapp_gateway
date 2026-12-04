@@ -395,8 +395,12 @@ php <<'PHP'
 require "src/whatsapp_bootstrap.php";
 $s=db()->prepare("SELECT tenant_id FROM whatsapp_users WHERE email=?");
 $s->execute(["cliente2@portal-test.invalid"]);
+$tenantId=(int)$s->fetchColumn();
 db()->prepare("UPDATE whatsapp_tenants SET status=? WHERE id=?")
-    ->execute(["suspended",$s->fetchColumn()]);
+    ->execute(["suspended",$tenantId]);
+$check=db()->prepare("SELECT status FROM whatsapp_tenants WHERE id=?");
+$check->execute([$tenantId]);
+if($check->fetchColumn()!=="suspended")throw new RuntimeException("Tenant suspension setup failed");
 PHP
 code="$(curl -sS -o "$tmp/media_suspended.json" -w '%{http_code}' \
  -H "Authorization: Bearer $token2" -H 'Idempotency-Key: mobile-media-ci-suspended-0001' \
