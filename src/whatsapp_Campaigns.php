@@ -14,6 +14,21 @@ final class WhatsAppCampaigns {
         preg_match_all('/CREATE TABLE IF NOT EXISTS whatsapp_[a-z_]+\s*\(.*?\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;/s',$sql,$matches);
         if(count($matches[0])!==4)throw new RuntimeException('Migracao da central incompatível');
         foreach($matches[0] as $statement)db()->exec($statement);
+        $columns=db()->query('SHOW COLUMNS FROM whatsapp_conversations')->fetchAll(PDO::FETCH_COLUMN,0);
+        foreach([
+            'archived_at'=>'DATETIME DEFAULT NULL',
+            'pinned_at'=>'DATETIME(6) DEFAULT NULL',
+            'manual_unread'=>'TINYINT(1) NOT NULL DEFAULT 0',
+        ] as $name=>$definition) {
+            if(in_array($name,$columns,true))continue;
+            try {db()->exec('ALTER TABLE whatsapp_conversations ADD COLUMN '.$name.' '.$definition);}
+            catch(PDOException $e) {if((int)($e->errorInfo[1]??0)!==1060)throw $e;}
+        }
+        $indexes=db()->query('SHOW INDEX FROM whatsapp_conversations')->fetchAll(PDO::FETCH_COLUMN,2);
+        if(!in_array('idx_conversation_tenant_flags',$indexes,true)) {
+            try {db()->exec('CREATE INDEX idx_conversation_tenant_flags ON whatsapp_conversations(tenant_id,account_id,archived_at,pinned_at)');}
+            catch(PDOException $e) {if((int)($e->errorInfo[1]??0)!==1061)throw $e;}
+        }
         $ready=true;
     }
 

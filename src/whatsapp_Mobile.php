@@ -4,6 +4,7 @@ require_once __DIR__.'/whatsapp_bootstrap.php';
 require_once __DIR__.'/whatsapp_Graph.php';
 require_once __DIR__.'/whatsapp_Rules.php';
 require_once __DIR__.'/whatsapp_Fcm.php';
+require_once __DIR__.'/whatsapp_Campaigns.php';
 
 final class WhatsAppMobile {
     private const PREFIX='/mobile-api/v1';
@@ -121,19 +122,68 @@ final class WhatsAppMobile {
         $s->execute([$ctx['tenant_id']]);
         response(200,['data'=>$s->fetchAll()]);
     }
+    private static function updateConversation(array $ctx,string $id): never {
+        [$account,$phone]=self::conversation($ctx,$id);
+        $data=requestJson();
+        $operation=self::bodyString($data,'operation',20);
+        $operations=['archive','unarchive','rename','close','reopen','unread','pin','unpin'];
+        if(!in_array($operation,$operations,true))
+            throw new HttpError('Ação de conversa inválida.',422);
+        $tenantId=(int)$ctx['tenant_id'];$accountId=(int)$account['id'];
+        $exists=db()->prepare("SELECT
+            EXISTS(SELECT 1 FROM whatsapp_contacts WHERE tenant_id=? AND account_id=? AND wa_id=?) OR
+            EXISTS(SELECT 1 FROM whatsapp_messages WHERE tenant_id=? AND account_id=? AND wa_id=?)");
+        $exists->execute([$tenantId,$accountId,$phone,$tenantId,$accountId,$phone]);
+        if(!(bool)$exists->fetchColumn())throw new HttpError('Conversa não encontrada nesta empresa.',404);
+        WhatsAppCampaigns::ensureSchema();
+        $pdo=db();
+        if($operation==='rename') {
+            $displayName=self::bodyString($data,'display_name',255);
+            if($displayName==='')throw new HttpError('Informe um nome para o contato.',422);
+            $pdo->prepare('INSERT INTO whatsapp_contacts(tenant_id,account_id,wa_id,display_name) VALUES (?,?,?,?)
+                ON DUPLICATE KEY UPDATE display_name=VALUES(display_name)')
+                ->execute([$tenantId,$accountId,$phone,$displayName]);
+        } elseif($operation==='archive'||$operation==='unarchive') {
+            $archived=$operation==='archive';$stamp=$archived?gmdate('Y-m-d H:i:s'):null;
+            $pdo->prepare('INSERT INTO whatsapp_conversations(tenant_id,account_id,wa_id,archived_at) VALUES (?,?,?,?)
+                ON DUPLICATE KEY UPDATE archived_at=VALUES(archived_at),updated_at=UTC_TIMESTAMP()')
+                ->execute([$tenantId,$accountId,$phone,$stamp]);
+        } elseif($operation==='close'||$operation==='reopen') {
+            $closed=$operation==='close';$stamp=$closed?gmdate('Y-m-d H:i:s'):null;
+            $pdo->prepare('INSERT INTO whatsapp_conversations(tenant_id,account_id,wa_id,status,closed_at) VALUES (?,?,?,?,?)
+                ON DUPLICATE KEY UPDATE status=VALUES(status),closed_at=VALUES(closed_at),updated_at=UTC_TIMESTAMP()')
+                ->execute([$tenantId,$accountId,$phone,$closed?'closed':'open',$stamp]);
+        } elseif($operation==='unread') {
+            $pdo->prepare('INSERT INTO whatsapp_conversations(tenant_id,account_id,wa_id,manual_unread) VALUES (?,?,?,1)
+                ON DUPLICATE KEY UPDATE manual_unread=1,updated_at=UTC_TIMESTAMP()')
+                ->execute([$tenantId,$accountId,$phone]);
+        } else {
+            $pinned=$operation==='pin';
+            $pdo->prepare('INSERT INTO whatsapp_conversations(tenant_id,account_id,wa_id,pinned_at)
+                VALUES (?,?,?,IF(?,UTC_TIMESTAMP(6),NULL))
+                ON DUPLICATE KEY UPDATE pinned_at=VALUES(pinned_at),updated_at=UTC_TIMESTAMP()')
+                ->execute([$tenantId,$accountId,$phone,$pinned?1:0]);
+        }
+        audit($accountId,'conversation.'.$operation,['wa_id'=>$phone]);
+        response(200,['ok'=>true,'operation'=>$operation,'conversation_id'=>$id]);
+    }
     private static function listConversations(array $ctx): never {
+        WhatsAppCampaigns::ensureSchema();
         $tenant=(int)$ctx['tenant_id'];
-        // O filtro tenant_id esta presente tanto na consulta externa quanto na subconsulta.
+        // O tenant vem da sessão móvel, nunca de parâmetros enviados pelo aparelho.
         $s=db()->prepare("SELECT m.id,m.account_id,m.wa_id,m.direction,m.message_type,m.payload,
-                m.created_at,c.display_name,c.last_inbound_at,a.name AS account_name
+                m.created_at,c.display_name,c.last_inbound_at,a.name AS account_name,
+                cv.status AS conversation_status,cv.closed_at,cv.archived_at,cv.manual_unread,cv.pinned_at
              FROM whatsapp_messages m
              JOIN whatsapp_accounts a ON a.id=m.account_id AND a.tenant_id=m.tenant_id AND a.status='active'
              LEFT JOIN whatsapp_contacts c ON c.account_id=m.account_id AND c.wa_id=m.wa_id
                      AND c.tenant_id=m.tenant_id
+             LEFT JOIN whatsapp_conversations cv ON cv.tenant_id=m.tenant_id
+                     AND cv.account_id=m.account_id AND cv.wa_id=m.wa_id
              WHERE m.tenant_id=?
                AND m.id=(SELECT MAX(x.id) FROM whatsapp_messages x
                     WHERE x.tenant_id=m.tenant_id AND x.account_id=m.account_id AND x.wa_id=m.wa_id)
-             ORDER BY m.id DESC LIMIT 120");
+             ORDER BY (cv.pinned_at IS NOT NULL) DESC,cv.pinned_at DESC,m.id DESC LIMIT 120");
         $s->execute([$tenant]);$rows=$s->fetchAll();
         $readCursors=WhatsAppFcm::readCursorsForTenant($tenant);
         // Fotos pertencem ao contato dentro do tenant. Em empresas com vários
@@ -165,6 +215,12 @@ final class WhatsAppMobile {
                 if((int)$candidate['account_id']===(int)$row['account_id']){$photo=$candidate;break;}
             }
             if($photo===null)$photo=$photoChoices[0]??null;
+            $closed=($row['conversation_status']??'open')==='closed';
+            if($closed&&!empty($row['last_inbound_at'])&&!empty($row['closed_at']))
+                $closed=strtotime($row['last_inbound_at'].' UTC')<=strtotime($row['closed_at'].' UTC');
+            $archived=!empty($row['archived_at']);
+            $manualUnread=(int)($row['manual_unread']??0)===1;
+            $pinned=!empty($row['pinned_at']);
             $result[]=['id'=>$row['account_id'].'-'.$row['wa_id'],
                 'name'=>$row['display_name']?:$row['wa_id'],
                 'phone'=>$row['wa_id'],'account_id'=>(int)$row['account_id'],
@@ -175,7 +231,12 @@ final class WhatsAppMobile {
                 'has_photo'=>$photo!==null,
                 'photo_version'=>(string)($photo['photo_version']??''),
                 'read_through_id'=>$readCursors[(int)$row['account_id'].'-'.(string)$row['wa_id']]??'0',
-                'unread_count'=>0];
+                'unread_count'=>0,
+                'conversation_status'=>$closed?'closed':'open',
+                'closed'=>$closed,
+                'archived'=>$archived,
+                'manual_unread'=>$manualUnread,
+                'pinned'=>$pinned];
         }
         response(200,['data'=>$result]);
     }
@@ -477,10 +538,18 @@ final class WhatsAppMobile {
             if($method==='GET')self::listConversations($ctx);
             if($method==='POST')self::createConversation($ctx);
         }
+        if(preg_match('~^/conversations/([0-9]+-[0-9]{7,20})/actions$~D',$route,$matches)){
+            if($method==='POST')self::updateConversation($ctx,$matches[1]);
+            throw new HttpError('Método não permitido.',405);
+        }
         if(preg_match('~^/conversations/([0-9]+-[0-9]{7,20})/read$~D',$route,$matches)
             &&$method==='POST'){
+            WhatsAppCampaigns::ensureSchema();
             [$account,$phone]=self::conversation($ctx,$matches[1]);
             $through=WhatsAppFcm::markConversationRead((int)$ctx['tenant_id'],(int)$account['id'],$phone);
+            db()->prepare('UPDATE whatsapp_conversations SET manual_unread=0
+                WHERE tenant_id=? AND account_id=? AND wa_id=?')
+                ->execute([(int)$ctx['tenant_id'],(int)$account['id'],$phone]);
             response(200,['ok'=>true,'read_through_id'=>(string)$through]);
         }
         if(preg_match('~^/contacts/([1-9][0-9]*-[0-9]{7,20})/photo$~D',$route,$matches))
