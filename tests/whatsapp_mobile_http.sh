@@ -404,15 +404,20 @@ $pdo->prepare("UPDATE whatsapp_tenants SET status=? WHERE id=?")
 $pdo->commit();
 $check=$pdo->prepare("SELECT status FROM whatsapp_tenants WHERE id=?");
 $check->execute([$tenantId]);
-if($check->fetchColumn()!=="suspended")throw new RuntimeException("Tenant suspension setup failed");
+$localStatus=$check->fetchColumn();
+$localDb=$pdo->query("SELECT DATABASE() AS db, @@hostname AS host, @@port AS port, @@server_uuid AS uuid")->fetch();
+echo "suspension write=".json_encode(["tenant"=>$tenantId,"status"=>$localStatus,"db"=>$localDb])."\\n";
+if($localStatus!=="suspended")throw new RuntimeException("Tenant suspension setup failed");
 PHP
 TEST_TOKEN_2="$token2" php -r '
 require "src/whatsapp_bootstrap.php";
 $token=(string)getenv("TEST_TOKEN_2");
-$s=db()->prepare("SELECT t.status FROM whatsapp_tenants t JOIN whatsapp_mobile_sessions ms ON ms.tenant_id=t.id WHERE ms.token_hash=? AND ms.revoked_at IS NULL LIMIT 1");
+$s=db()->prepare("SELECT t.id,t.slug,t.status FROM whatsapp_tenants t JOIN whatsapp_mobile_sessions ms ON ms.tenant_id=t.id WHERE ms.token_hash=? AND ms.revoked_at IS NULL LIMIT 1");
 $s->execute([hash("sha256",$token)]);
-$status=$s->fetchColumn();
-if($status!=="suspended")throw new RuntimeException("Suspended tenant state was not committed: ".var_export($status,true));
+$row=$s->fetch();
+$meta=db()->query("SELECT DATABASE() AS db, @@hostname AS host, @@port AS port, @@server_uuid AS uuid")->fetch();
+echo "suspension readback=".json_encode(["row"=>$row,"db"=>$meta])."\\n";
+if(($row["status"]??null)!=="suspended")throw new RuntimeException("Suspended tenant state was not committed");
 echo "OK: suspended tenant state visible to a new connection\\n";
 '
 code="$(curl -sS -o "$tmp/suspended_me.json" -w '%{http_code}' \
