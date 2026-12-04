@@ -66,13 +66,22 @@ final class Graph {
         if(!$parts||($parts['scheme']??'')!=='https'||!$trustedHost||!empty($parts['user'])||!empty($parts['pass'])||
             (isset($parts['port'])&&(int)$parts['port']!==443))
             throw new HttpError('Meta returned an unsupported media location',502);
+        $downloadUrl=$url;
+        $testDownloadBase=config('GRAPH_MEDIA_DOWNLOAD_BASE_URL');
+        if(config('APP_ENV')==='test'&&$testDownloadBase!==''){
+            $testDownloadBase=rtrim($testDownloadBase,'/');
+            if(!preg_match('~^http://(?:127\.0\.0\.1|localhost):[0-9]{1,5}$~D',$testDownloadBase))
+                throw new RuntimeException('Invalid local media test endpoint');
+            $downloadUrl=$testDownloadBase.(string)($parts['path']??'/');
+            if(isset($parts['query']))$downloadUrl.='?'.$parts['query'];
+        }
         $max=max(1024,$maxBytes??(int)config('MAX_MEDIA_DOWNLOAD_BYTES',config('MAX_UPLOAD_BYTES','104857600')));
         $declared=filter_var($meta['file_size']??null,FILTER_VALIDATE_INT);
         if($declared!==false&&$declared!==null&&(int)$declared>$max)throw new HttpError('Media exceeds configured download size',413);
         $temp=tmpfile();
         if($temp===false)throw new RuntimeException('Cannot create temporary media file');
         try {
-            $size=0;$tooLarge=false;$ch=curl_init($url);
+            $size=0;$tooLarge=false;$ch=curl_init($downloadUrl);
             if($ch===false)throw new RuntimeException('Cannot initialize media download');
             curl_setopt_array($ch,[
                 CURLOPT_RETURNTRANSFER=>false,CURLOPT_CONNECTTIMEOUT=>10,CURLOPT_TIMEOUT=>60,
@@ -102,3 +111,4 @@ final class Graph {
     }
 }
 function mbTrim(string $s): string { return substr($s, 0, 4096); }
+
