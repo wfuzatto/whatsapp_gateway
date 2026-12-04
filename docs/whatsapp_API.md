@@ -125,3 +125,8 @@ Content-Type: application/json
 Respostas de erro seguem `{"error":"..."}`; falhas da Meta podem incluir `upstream_status`. Trate timeout de envio como incerto e repita com a mesma chave de idempotência.
 
 Webhooks Meta recebidos pelo gateway são autenticados com `X-Hub-Signature-256`. Callbacks de integração já configurados usam `X-Gateway-Signature-256` e `X-Gateway-Event-ID` (HMAC SHA-256). A entrada e a saída do gateway devem usar HTTPS.
+
+
+## Estado das conversas no aplicativo Android
+
+`GET /mobile-api/v1/conversations` inclui `conversation_status` (`open` ou `closed`), `closed`, `archived` e `manual_unread`. O estado é lido da conversa vinculada ao tenant da sessão Bearer; campos enviados pelo APK não escolhem tenant nem autorizam conta/conversa. O fechamento segue a regra da central web: uma nova mensagem recebida depois de `closed_at` volta a ser apresentada como aberta. Conversas arquivadas aparecem exclusivamente em Arquivadas; Não lidas usa a marcação manual do painel.

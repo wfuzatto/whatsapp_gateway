@@ -4,6 +4,7 @@ require_once __DIR__.'/whatsapp_bootstrap.php';
 require_once __DIR__.'/whatsapp_Graph.php';
 require_once __DIR__.'/whatsapp_Rules.php';
 require_once __DIR__.'/whatsapp_Fcm.php';
+require_once __DIR__.'/whatsapp_Campaigns.php';
 
 final class WhatsAppMobile {
     private const PREFIX='/mobile-api/v1';
@@ -122,14 +123,18 @@ final class WhatsAppMobile {
         response(200,['data'=>$s->fetchAll()]);
     }
     private static function listConversations(array $ctx): never {
+        WhatsAppCampaigns::ensureSchema();
         $tenant=(int)$ctx['tenant_id'];
-        // O filtro tenant_id esta presente tanto na consulta externa quanto na subconsulta.
+        // O tenant vem da sessão móvel, nunca de parâmetros enviados pelo aparelho.
         $s=db()->prepare("SELECT m.id,m.account_id,m.wa_id,m.direction,m.message_type,m.payload,
-                m.created_at,c.display_name,c.last_inbound_at,a.name AS account_name
+                m.created_at,c.display_name,c.last_inbound_at,a.name AS account_name,
+                cv.status AS conversation_status,cv.closed_at,cv.archived_at,cv.manual_unread
              FROM whatsapp_messages m
              JOIN whatsapp_accounts a ON a.id=m.account_id AND a.tenant_id=m.tenant_id AND a.status='active'
              LEFT JOIN whatsapp_contacts c ON c.account_id=m.account_id AND c.wa_id=m.wa_id
                      AND c.tenant_id=m.tenant_id
+             LEFT JOIN whatsapp_conversations cv ON cv.tenant_id=m.tenant_id
+                     AND cv.account_id=m.account_id AND cv.wa_id=m.wa_id
              WHERE m.tenant_id=?
                AND m.id=(SELECT MAX(x.id) FROM whatsapp_messages x
                     WHERE x.tenant_id=m.tenant_id AND x.account_id=m.account_id AND x.wa_id=m.wa_id)
@@ -165,6 +170,11 @@ final class WhatsAppMobile {
                 if((int)$candidate['account_id']===(int)$row['account_id']){$photo=$candidate;break;}
             }
             if($photo===null)$photo=$photoChoices[0]??null;
+            $closed=($row['conversation_status']??'open')==='closed';
+            if($closed&&!empty($row['last_inbound_at'])&&!empty($row['closed_at']))
+                $closed=strtotime($row['last_inbound_at'].' UTC')<=strtotime($row['closed_at'].' UTC');
+            $archived=!empty($row['archived_at']);
+            $manualUnread=(int)($row['manual_unread']??0)===1;
             $result[]=['id'=>$row['account_id'].'-'.$row['wa_id'],
                 'name'=>$row['display_name']?:$row['wa_id'],
                 'phone'=>$row['wa_id'],'account_id'=>(int)$row['account_id'],
@@ -175,7 +185,11 @@ final class WhatsAppMobile {
                 'has_photo'=>$photo!==null,
                 'photo_version'=>(string)($photo['photo_version']??''),
                 'read_through_id'=>$readCursors[(int)$row['account_id'].'-'.(string)$row['wa_id']]??'0',
-                'unread_count'=>0];
+                'unread_count'=>0,
+                'conversation_status'=>$closed?'closed':'open',
+                'closed'=>$closed,
+                'archived'=>$archived,
+                'manual_unread'=>$manualUnread];
         }
         response(200,['data'=>$result]);
     }
