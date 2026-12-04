@@ -460,23 +460,43 @@ final class WhatsAppMobile {
             self::updateMediaRequest($requestId,'uncertain','sending');
             throw $e;
         }
-        $whatsappMessageId=$result['messages'][0]['id']??null;
-        if(!is_string($whatsappMessageId)||!preg_match('/^[A-Za-z0-9._:-]{5,255}$/D',$whatsappMessageId)){
-            self::updateMediaRequest($requestId,'uncertain','sending');
-            throw new HttpError('A Meta não retornou um identificador válido para a mensagem.',502);
+        // Graph::call só retorna depois de um HTTP 2xx. Ainda assim, não trate
+        // um corpo de erro ou uma resposta ilegível como confirmação de envio.
+        if(array_key_exists('error',$result)){
+            self::updateMediaRequest($requestId,'failed','sending');
+            throw new HttpError('A Meta retornou um erro no envio. Revise a conversa antes de abrir uma nova tentativa.',502);
         }
-        Rules::storeOutgoing($account,$payload,$result);
-        $stored=db()->prepare("SELECT id FROM whatsapp_messages WHERE tenant_id=? AND account_id=?
-            AND wa_id=? AND direction='outbound' AND whatsapp_id=? LIMIT 1");
-        $stored->execute([$tenantId,$accountId,$phone,$whatsappMessageId]);
-        $localMessageId=$stored->fetchColumn();
-        if($localMessageId===false){
+        if(array_key_exists('raw',$result)){
             self::updateMediaRequest($requestId,'uncertain','sending');
-            throw new HttpError('O envio foi aceito, mas não foi possível confirmar a gravação local.',500);
+            throw new HttpError('A resposta da Meta não pôde ser interpretada. O envio pode ter sido aceito; consulte a conversa antes de tentar novamente.',502);
+        }
+        $messages=$result['messages']??null;
+        $whatsappMessageId=is_array($messages)&&isset($messages[0])&&is_array($messages[0])
+            ?($messages[0]['id']??null):null;
+        $hasValidWhatsAppId=is_string($whatsappMessageId)
+            &&preg_match('/^[A-Za-z0-9._:-]{5,255}$/D',$whatsappMessageId)===1;
+
+        // Um HTTP 2xx válido sem WAMID confirma a aceitação, mas não permite
+        // correlacionar futuros recibos da Meta. Persistimos usando o ID local;
+        // esse mesmo ID é o que o APK encontra no polling.
+        try{
+            $storedResult=$result;
+            if(!$hasValidWhatsAppId)unset($storedResult['messages']);
+            $localMessageId=Rules::storeOutgoing($account,$payload,$storedResult);
+        }catch(Throwable $e){
+            self::updateMediaRequest($requestId,'uncertain','sending');
+            error_log('WhatsApp mobile media accepted but local persistence failed: '.get_class($e));
+            throw new HttpError('A Meta pode ter aceito a mensagem, mas o registro local falhou. Consulte a conversa antes de tentar novamente.',502);
+        }
+        if($localMessageId<1){
+            self::updateMediaRequest($requestId,'uncertain','sending');
+            throw new HttpError('A Meta pode ter aceito a mensagem, mas o registro local não foi confirmado. Consulte a conversa antes de tentar novamente.',502);
         }
         $response=['id'=>(string)$localMessageId,'status'=>'accepted','type'=>$type];
+        if(!$hasValidWhatsAppId)$response['confirmation_pending']=true;
         self::updateMediaRequest($requestId,'accepted','complete',$response);
-        audit($accountId,'mobile.media.sent',['to'=>$phone,'type'=>$type,'user_id'=>(int)$ctx['user_id']]);
+        audit($accountId,'mobile.media.sent',['to'=>$phone,'type'=>$type,'user_id'=>(int)$ctx['user_id'],
+            'confirmation_pending'=>!$hasValidWhatsAppId]);
         response(200,$response);
     }
     private static function preview(array $row): string {
@@ -702,7 +722,7 @@ final class WhatsAppMobile {
             if($ids){$where.=' OR id IN ('.implode(',',array_fill(0,count($ids),'?')).')';
                 foreach($ids as $value)$params[]=(int)$value;}
             $where.=')';
-            $s=db()->prepare("SELECT id,direction,status,message_type,payload,created_at
+            $s=db()->prepare("SELECT id,direction,whatsapp_id,status,message_type,payload,created_at
                 FROM whatsapp_messages WHERE $where ORDER BY id ASC LIMIT 100");
             $s->execute($params);$rows=$s->fetchAll();
         }else{
@@ -711,7 +731,7 @@ final class WhatsAppMobile {
             if(is_string($beforeRaw)&&ctype_digit($beforeRaw)&&strlen($beforeRaw)<=18){
                 $where.=' AND id<?';$params[]=(int)$beforeRaw;
             }
-            $s=db()->prepare("SELECT id,direction,status,message_type,payload,created_at
+            $s=db()->prepare("SELECT id,direction,whatsapp_id,status,message_type,payload,created_at
                 FROM whatsapp_messages WHERE $where ORDER BY id DESC LIMIT ".($limit+1));
             $s->execute($params);$rows=$s->fetchAll();
             $hasMore=count($rows)>$limit;
@@ -720,9 +740,14 @@ final class WhatsAppMobile {
         }
         $data=[];
         foreach($rows as $row){
+            $confirmationPending=$row['direction']==='outbound'&&$row['status']==='accepted'
+                &&(!is_string($row['whatsapp_id']??null)||$row['whatsapp_id']==='');
             $data[]=['id'=>(string)$row['id'],'direction'=>$row['direction'],
                 'text'=>self::preview($row),'created_at'=>$row['created_at'],
-                'status'=>$row['status'],'message_type'=>$row['message_type']];
+                'status'=>$row['status'],'message_type'=>$row['message_type'],
+                'whatsapp_id'=>is_string($row['whatsapp_id']??null)&&$row['whatsapp_id']!==''
+                    ?$row['whatsapp_id']:null,
+                'confirmation_pending'=>$confirmationPending];
         }
         $s=db()->prepare("SELECT last_inbound_at,display_name FROM whatsapp_contacts
             WHERE tenant_id=? AND account_id=? AND wa_id=?");
@@ -940,3 +965,4 @@ final class WhatsAppMobile {
         throw new HttpError('Endpoint móvel não encontrado.',404);
     }
 }
+
