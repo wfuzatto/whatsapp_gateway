@@ -199,7 +199,7 @@ final class WhatsAppIntegrationAudit {
         }
         $out = [];
         foreach ($value as $key => $item) {
-            if (is_string($key) && preg_match('/authorization|access.?token|app.?secret|verify.?token|password|api.?key|client.?secret|secret/i', $key)) {
+            if (is_string($key) && preg_match('/^(?:token|.*(?:authorization|access.?token|app.?secret|verify.?token|password|api.?key|client.?secret|secret).*)$/i', $key)) {
                 $out[$key] = '[redacted]';
             } else {
                 $out[$key] = self::redact($item, $depth + 1);
