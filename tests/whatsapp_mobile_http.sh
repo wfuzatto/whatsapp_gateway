@@ -391,7 +391,7 @@ code="$(curl -sS -o "$tmp/media_foreign_conversation.json" -w '%{http_code}' \
 [[ "$code" == 404 ]] || { echo "Conversa sem vínculo na conta/tenant não foi negada: HTTP $code"; exit 1; }
 [[ "$(wc -l < "$tmp/graph.jsonl")" == "$graph_count_before_denied" ]] || { echo "Requisição inválida/estrangeira alcançou a Graph API"; cat "$tmp/graph.jsonl"; exit 1; }
 echo "OK: contas e conversas de outro tenant são negadas antes da Graph"
-SUSPEND_WRITE_DIAG="$tmp/suspension_write.json" TEST_TOKEN_2="$token2" php <<'PHP'
+TEST_TOKEN_2="$token2" php - "$tmp/suspension_diag.json" <<'PHP'
 require "src/whatsapp_bootstrap.php";
 $pdo=db();$token=(string)getenv("TEST_TOKEN_2");
 $s=$pdo->prepare("SELECT tenant_id FROM whatsapp_mobile_sessions WHERE token_hash=? AND revoked_at IS NULL LIMIT 1");
@@ -403,22 +403,16 @@ $update->execute(["suspended",$tenantId]);
 $check=$pdo->prepare("SELECT status FROM whatsapp_tenants WHERE id=?");
 $check->execute([$tenantId]);
 $localStatus=$check->fetchColumn();
-$localDb=$pdo->query("SELECT DATABASE() AS db, @@hostname AS host, @@port AS port, @@server_uuid AS uuid, @@autocommit AS autocommit")->fetch();
-file_put_contents((string)getenv("SUSPEND_WRITE_DIAG"),json_encode(["tenant"=>$tenantId,"status"=>$localStatus,"affected"=>$update->rowCount(),"db"=>$localDb]));
-if($localStatus!=="suspended")throw new RuntimeException("Tenant suspension setup failed");
+$dsn="mysql:host=".config("DB_HOST","127.0.0.1").";port=".config("DB_PORT","3306").";dbname=".config("DB_NAME").";charset=utf8mb4";
+$fresh=new PDO($dsn,config("DB_USER"),config("DB_PASSWORD"),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+$q=$fresh->prepare("SELECT t.id,t.slug,t.status FROM whatsapp_tenants t JOIN whatsapp_mobile_sessions ms ON ms.tenant_id=t.id WHERE ms.token_hash=? AND ms.revoked_at IS NULL LIMIT 1");
+$q->execute([hash("sha256",$token)]);
+$row=$q->fetch();
+$meta=$fresh->query("SELECT DATABASE() AS db, @@hostname AS host, @@port AS port, @@server_uuid AS uuid, @@autocommit AS autocommit")->fetch();
+file_put_contents($argv[1],json_encode(["tenant"=>$tenantId,"local_status"=>$localStatus,"fresh_row"=>$row,"db"=>$meta]));
+if($localStatus!=="suspended"||($row["status"]??null)!=="suspended")throw new RuntimeException("Suspended tenant state was not committed");
 PHP
-cat "$tmp/suspension_write.json"
-SUSPEND_READ_DIAG="$tmp/suspension_read.json" TEST_TOKEN_2="$token2" php -r '
-require "src/whatsapp_bootstrap.php";
-$token=(string)getenv("TEST_TOKEN_2");
-$s=db()->prepare("SELECT t.id,t.slug,t.status FROM whatsapp_tenants t JOIN whatsapp_mobile_sessions ms ON ms.tenant_id=t.id WHERE ms.token_hash=? AND ms.revoked_at IS NULL LIMIT 1");
-$s->execute([hash("sha256",$token)]);
-$row=$s->fetch();
-$meta=db()->query("SELECT DATABASE() AS db, @@hostname AS host, @@port AS port, @@server_uuid AS uuid, @@autocommit AS autocommit")->fetch();
-file_put_contents((string)getenv("SUSPEND_READ_DIAG"),json_encode(["row"=>$row,"db"=>$meta]));
-if(($row["status"]??null)!=="suspended")throw new RuntimeException("Suspended tenant state was not committed");
-'
-cat "$tmp/suspension_read.json"
+cat "$tmp/suspension_diag.json"
 code="$(curl -sS -o "$tmp/suspended_me.json" -w '%{http_code}' \
  -H "Authorization: Bearer $token2" "$base/me")"
 [[ "$code" == 401 ]] || { echo "Sessão de tenant suspenso autenticou no /me: HTTP $code"; cat "$tmp/suspended_me.json"; exit 1; }
