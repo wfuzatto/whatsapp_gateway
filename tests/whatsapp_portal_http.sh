@@ -105,7 +105,7 @@ code="$(curl -sS -o /dev/null -w '%{http_code}' -b "$tmp/a.jar" -c "$tmp/a.jar" 
  --data-urlencode 'email=cliente1@portal-test.invalid' \
  --data-urlencode 'password=SenhaForteEmCI789')"
 [[ "$code" == "303" ]]
-grep -qi "Location: /painel/meta#api" "$tmp/login-headers"
+grep -Eqi "Location: /painel/meta(\\?secao=api)?#api" "$tmp/login-headers"
 curl -fsS -b "$tmp/a.jar" "$host/painel/meta" -o "$tmp/painel-login"
 grep -qF "$token_a" "$tmp/painel-login"
 grep -q 'Empresa Sol A' "$tmp/painel-login"
@@ -134,3 +134,4 @@ if(WhatsAppApiSecurity::provisionDefaultToken($id))exit(1);
 try{WhatsAppApiSecurity::authenticate();exit(1);}catch(HttpError $e){if($e->httpStatus!==401)throw $e;}
 echo "OK: backfill idempotente, autenticacao e revogacao\n";
 '
+
