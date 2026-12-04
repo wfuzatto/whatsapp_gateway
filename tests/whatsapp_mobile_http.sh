@@ -391,7 +391,7 @@ code="$(curl -sS -o "$tmp/media_foreign_conversation.json" -w '%{http_code}' \
 [[ "$code" == 404 ]] || { echo "Conversa sem vínculo na conta/tenant não foi negada: HTTP $code"; exit 1; }
 [[ "$(wc -l < "$tmp/graph.jsonl")" == "$graph_count_before_denied" ]] || { echo "Requisição inválida/estrangeira alcançou a Graph API"; cat "$tmp/graph.jsonl"; exit 1; }
 echo "OK: contas e conversas de outro tenant são negadas antes da Graph"
-TEST_TOKEN_2="$token2" php - "$tmp/suspension_diag.json" <<'PHP'
+TEST_TOKEN_2="$token2" php -r '
 require "src/whatsapp_bootstrap.php";
 $pdo=db();$token=(string)getenv("TEST_TOKEN_2");
 $s=$pdo->prepare("SELECT tenant_id FROM whatsapp_mobile_sessions WHERE token_hash=? AND revoked_at IS NULL LIMIT 1");
@@ -411,7 +411,7 @@ $row=$q->fetch();
 $meta=$fresh->query("SELECT DATABASE() AS db, @@hostname AS host, @@port AS port, @@server_uuid AS uuid, @@autocommit AS autocommit")->fetch();
 file_put_contents($argv[1],json_encode(["tenant"=>$tenantId,"local_status"=>$localStatus,"fresh_row"=>$row,"db"=>$meta]));
 if($localStatus!=="suspended"||($row["status"]??null)!=="suspended")throw new RuntimeException("Suspended tenant state was not committed");
-PHP
+' "$tmp/suspension_diag.json"
 cat "$tmp/suspension_diag.json"
 code="$(curl -sS -o "$tmp/suspended_me.json" -w '%{http_code}' \
  -H "Authorization: Bearer $token2" "$base/me")"
