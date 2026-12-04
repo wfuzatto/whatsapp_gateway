@@ -165,6 +165,33 @@ CREATE TABLE whatsapp_audit_logs (
   FOREIGN KEY (tenant_id) REFERENCES whatsapp_tenants(id),
   FOREIGN KEY (tenant_id,account_id) REFERENCES whatsapp_accounts(tenant_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE whatsapp_integration_requests (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  request_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  account_id BIGINT UNSIGNED DEFAULT NULL,
+  credential_type VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  credential_id BIGINT UNSIGNED DEFAULT NULL,
+  credential_name VARCHAR(120) DEFAULT NULL,
+  protocol ENUM('rest','mcp') NOT NULL,
+  http_method VARCHAR(10) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  endpoint VARCHAR(255) NOT NULL,
+  operation VARCHAR(160) NOT NULL,
+  http_status SMALLINT UNSIGNED NOT NULL DEFAULT 500,
+  duration_ms INT UNSIGNED NOT NULL DEFAULT 0,
+  source_ip VARCHAR(45) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  user_agent VARCHAR(255) DEFAULT NULL,
+  idempotency_key VARCHAR(180) DEFAULT NULL,
+  request_body_bytes BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  request_payload JSON DEFAULT NULL,
+  response_payload JSON DEFAULT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_integration_request_id (request_id),
+  INDEX idx_integration_tenant_time (tenant_id,created_at,id),
+  INDEX idx_integration_account_time (tenant_id,account_id,created_at,id),
+  INDEX idx_integration_credential_time (tenant_id,credential_type,credential_id,created_at),
+  FOREIGN KEY (tenant_id) REFERENCES whatsapp_tenants(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- Portal comercial e autoatendimento. Os valores abaixo SAO SUGESTOES comerciais,
 -- nao tarifas oficiais da Meta e nao representam cobranca ja ativa.
@@ -298,3 +325,4 @@ INSERT INTO whatsapp_plans(slug,title,summary,price_cents,max_numbers,features,i
  ('profissional','Profissional','Para operações com múltiplos fluxos e integrações.',19900,3,JSON_ARRAY('Até 3 números','Tudo do Essencial','Múltiplas integrações','Filas e rastreamento de mensagens'),1,20),
  ('escala','Escala','Para empresas que precisam centralizar mais números.',39900,10,JSON_ARRAY('Até 10 números','Tudo do Profissional','Centralização de múltiplos WABAs','Suporte comercial sob contratação'),0,30)
 ON DUPLICATE KEY UPDATE slug=VALUES(slug);
+

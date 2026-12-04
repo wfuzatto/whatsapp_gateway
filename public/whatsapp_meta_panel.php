@@ -92,6 +92,11 @@ label small{display:block;font-weight:450;color:#799086;font-size:.76rem;margin-
 .status.REJECTED,.status.PAUSED{background:#ffebeb;color:#a23c3c}
 .status.PENDING,.status.IN_REVIEW{background:#fff0d6;color:#8a5c08}
 .details{border:1px solid #e2ece6;border-radius:12px;padding:15px;background:#fafdfb;margin-top:16px}
+.audit-record{border:1px solid #e0ebe4;border-radius:12px;padding:15px;margin-top:12px;background:#fff}
+.audit-record summary{display:flex;flex-wrap:wrap;gap:9px;align-items:center}
+.audit-record pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;background:#f3f8f5;border-radius:8px;padding:12px;font-size:.76rem}
+.audit-meta{display:flex;flex-wrap:wrap;gap:8px 16px;color:#627a6e;font-size:.78rem;margin-top:10px}
+.audit-filter{display:grid;grid-template-columns:minmax(180px,1fr) minmax(180px,1fr) auto;gap:12px;align-items:end;margin-bottom:15px}
 summary{font-size:.9rem;font-weight:800;cursor:pointer}
 details[open] summary{margin-bottom:15px}
 .api-scope-grid{border:1px solid #dbe8e1;border-radius:11px;padding:13px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 14px;margin:0}
@@ -99,6 +104,7 @@ details[open] summary{margin-bottom:15px}
 .api-scope-grid label{display:flex;align-items:flex-start;gap:7px;font-size:.78rem!important;font-weight:600!important;line-height:1.4}
 .api-scope-grid input[type=checkbox]{width:16px;height:16px;flex:0 0 16px;margin:1px 0 0;accent-color:#0b6f52}
 @media(max-width:700px){.api-scope-grid{grid-template-columns:1fr}}
+@media(max-width:700px){.audit-filter{grid-template-columns:1fr}}
 .meta-settings-grid{grid-template-columns:minmax(0,1100px);justify-content:center;gap:16px}
 .meta-settings-grid>.box{grid-column:1}
 .meta-settings-grid>[hidden]{display:none!important}
@@ -286,6 +292,34 @@ footer{max-width:1180px;margin:0 auto 25px;padding:0 24px;color:#72887d;font-siz
 <?php endif; ?>
 <p class="help" style="margin-top:19px">Use o token como <span class="codeinline">Authorization: Bearer wg_...</span>. Endpoint MCP: <span class="codeinline">https://zapapi.inf.br/mcp</span>. <a class="link" href="/mcp-docs">Documentação e exemplos do MCP</a>. O token é independente do token Meta. Tokens REST antigos continuam ativos até revogação; para MCP, gere um novo token com “Conectar via MCP” e revogue as chaves legadas.</p>
 </section>
+<section class="box span2" id="mcp-hook" data-meta-section-panel="mcp_hook" <?=$activeSection==='mcp_hook'?'':'hidden'?>><h2>7. MCP-hook · chamadas recebidas pela ZapAPI</h2>
+<p class="help">Mostra transações autenticadas de outros programas para a API REST e o MCP da ZapAPI: o que foi enviado, qual resposta a ZapAPI devolveu, empresa, credencial, horário e duração. Webhooks da Meta e tráfego interno ZapAPI↔Meta não são registrados nesta tela. Campos de autenticação e segredos são removidos; anexos aparecem apenas como metadados.</p>
+<form class="audit-filter" method="get" action="/painel/meta">
+<input type="hidden" name="secao" value="mcp_hook">
+<label>Número da conta<select name="audit_account_id"><option value="">Todos os números</option><?php foreach($accounts as $a): ?><option value="<?=metaE($a['id'])?>" <?=$auditAccountId===(int)$a['id']?'selected':''?>><?=metaE($a['name'].' · '.$a['phone_number_id'])?></option><?php endforeach; ?></select></label>
+<label>Buscar por operação, integração ou ID<input type="search" name="audit_q" maxlength="100" value="<?=metaE($auditSearch)?>" placeholder="Ex.: messages_send"></label>
+<button class="btn secondary" type="submit">Filtrar</button>
+</form>
+<?php if(!$auditRows): ?><div class="aside"><b>Nenhuma chamada registrada ainda</b><p class="help" style="margin:7px 0 0">Quando um programa chamar a API REST ou o MCP com uma credencial válida deste tenant, a solicitação e a resposta aparecerão aqui.</p></div>
+<?php else: foreach($auditRows as $row):
+    $requestData=json_decode((string)($row['request_payload']??''),true);
+    $responseData=json_decode((string)($row['response_payload']??''),true);
+    $requestPretty=json_encode($requestData,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE)?:'{}';
+    $responsePretty=json_encode($responseData,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE)?:'{}';
+    $timeLabel=(new DateTimeImmutable((string)$row['created_at'],new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('America/Sao_Paulo'))->format('d/m/Y H:i:s');
+    $accountLabel=empty($row['account_id'])?'Sem número específico':'Conta removida · ID '.(string)$row['account_id'];
+    foreach($accounts as $a)if((int)$a['id']===(int)($row['account_id']??0)){$accountLabel=(string)$a['name'].' · '.(string)$a['phone_number_id'];break;}
+?>
+<details class="audit-record"><summary><span class="status <?=$row['http_status']>=200&&$row['http_status']<400?'active':'REJECTED'?>">HTTP <?=metaE($row['http_status'])?></span><span><?=metaE($row['operation'])?></span><span class="mono"><?=metaE($row['credential_name']??'Credencial removida')?></span></summary>
+<div class="audit-meta"><span><b>Recebida:</b> <?=metaE($timeLabel)?></span><span><b>Canal:</b> <?=metaE(strtoupper($row['protocol']))?></span><span><b>Conta:</b> <?=metaE($accountLabel)?></span><span><b>Duração:</b> <?=metaE($row['duration_ms'])?> ms</span><span><b>IP:</b> <?=metaE($row['source_ip']??'indisponível')?></span><span><b>Request ID:</b> <code><?=metaE($row['request_id'])?></code></span></div>
+<?php if(!empty($row['idempotency_key'])): ?><div class="audit-meta"><span><b>Idempotência:</b> <code><?=metaE($row['idempotency_key'])?></code></span></div><?php endif; ?>
+<details style="margin-top:12px"><summary>Entrada enviada à ZapAPI (<?=metaE($row['request_body_bytes'])?> bytes)</summary><pre><?=metaE($requestPretty)?></pre></details>
+<details style="margin-top:10px"><summary>Resposta da ZapAPI</summary><pre><?=metaE($responsePretty)?></pre></details>
+</details>
+<?php endforeach; if(count($auditRows)===50): $last=(int)$auditRows[count($auditRows)-1]['id']; ?>
+<div style="margin-top:16px"><a class="btn secondary" href="/painel/meta?secao=mcp_hook&amp;audit_before_id=<?=$last?>&amp;audit_account_id=<?=metaE($auditAccountId??'')?>&amp;audit_q=<?=rawurlencode($auditSearch)?>">Carregar chamadas anteriores</a></div>
+<?php endif; endif; ?>
+</section>
 </div>
 </main>
 <footer class="whatsapp-app-footer">ZapApi · Integração Cloud API oficial da Meta · Os templates ficam sujeitos às políticas e revisão da Meta.</footer>
@@ -324,3 +358,4 @@ document.addEventListener('click',function(event){
 })();
 </script>
 </body></html>
+

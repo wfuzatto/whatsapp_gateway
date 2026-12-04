@@ -4,6 +4,7 @@ if (PHP_SAPI!=='cli' || getenv('APP_ENV')!=='test') exit("Integration test requi
 require dirname(__DIR__).'/src/whatsapp_bootstrap.php';
 require dirname(__DIR__).'/src/whatsapp_Webhook.php';
 require dirname(__DIR__).'/src/whatsapp_Jobs.php';
+require dirname(__DIR__).'/src/whatsapp_IntegrationAudit.php';
 putenv('MASTER_KEY_BASE64='.base64_encode(str_repeat('K',32)));
 putenv('META_APP_SECRET=integration-test-secret');
 function ok(bool $v,string $name): void {
@@ -17,7 +18,7 @@ function denied(callable $fn,string $name): void {
 $pdo=db();
 $schema=file_get_contents(dirname(__DIR__).'/database/whatsapp_schema.sql');
 preg_match_all('/CREATE TABLE whatsapp_[a-z_]+.*?ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;/s',$schema,$matches);
-ok(count($matches[0])===21,'all 21 tables named whatsapp_*');
+ok(count($matches[0])===22,'all 22 tables named whatsapp_*');
 foreach($matches[0] as $sql)$pdo->exec($sql);
 $seedAt=strpos($schema,'INSERT INTO whatsapp_plans(');
 if($seedAt===false) throw new RuntimeException('Missing plan seed data');
@@ -79,6 +80,51 @@ ok(Webhook::receive($raw,$sig)['events_saved']===0,'duplicate webhook ignored');
 $s=$pdo->prepare('SELECT tenant_id,account_id FROM whatsapp_messages WHERE whatsapp_id=?');
 $s->execute(['wamid.test1']);$row=$s->fetch();
 ok((int)$row['tenant_id']===$a&&(int)$row['account_id']===$a1,'inbound message tenant scoped');
+
+$beforeWebhookAudit=(int)$pdo->query('SELECT COUNT(*) FROM whatsapp_integration_requests')->fetchColumn();
+WhatsAppIntegrationAudit::begin('POST','/webhooks/meta');
+WhatsAppIntegrationAudit::setContext(['tenant_id'=>$a,'account_id'=>$a1]);
+WhatsAppIntegrationAudit::setResponse(200,['events_saved'=>1]);
+WhatsAppIntegrationAudit::flush();
+ok((int)$pdo->query('SELECT COUNT(*) FROM whatsapp_integration_requests')->fetchColumn()===$beforeWebhookAudit,
+    'Meta webhook traffic is excluded from external integration audit');
+
+WhatsAppIntegrationAudit::begin('POST','/v1/conversations/100000001-5511999999999/messages');
+WhatsAppIntegrationAudit::setContext([
+    'tenant_id'=>$a,'account_id'=>$a1,'credential_id'=>71,
+    'credential_type'=>'token','credential_name'=>'integration-test'
+]);
+WhatsAppIntegrationAudit::captureRequestPayload([
+    'text'=>'external integration message','access_token'=>'do-not-store-this',
+    'nested'=>['api_key'=>'also-private']
+],null,null,128);
+WhatsAppIntegrationAudit::setResponse(202,['status'=>'accepted','token'=>'never-store']);
+WhatsAppIntegrationAudit::flush();
+WhatsAppIntegrationAudit::flush();
+$s=$pdo->prepare('SELECT tenant_id,account_id,protocol,operation,http_status,request_payload,response_payload
+    FROM whatsapp_integration_requests WHERE tenant_id=? AND credential_id=?');
+$s->execute([$a,71]);$audit=$s->fetch();
+ok($audit&&(int)$audit['tenant_id']===$a&&(int)$audit['account_id']===$a1&&
+    $audit['protocol']==='rest'&&(int)$audit['http_status']===202,'external REST transaction logged under its tenant');
+ok((int)$pdo->query('SELECT COUNT(*) FROM whatsapp_integration_requests WHERE credential_id=71')->fetchColumn()===1,
+    'integration audit flush is idempotent');
+$auditPayload=(string)$audit['request_payload'].' '.(string)$audit['response_payload'];
+ok(!str_contains($auditPayload,'do-not-store-this')&&!str_contains($auditPayload,'also-private')&&
+    !str_contains($auditPayload,'never-store'),'integration audit redacts credential secrets');
+
+WhatsAppIntegrationAudit::begin('POST','/mcp');
+WhatsAppIntegrationAudit::setContext([
+    'tenant_id'=>$b,'account_id'=>$b1,'credential_id'=>72,
+    'credential_type'=>'token','credential_name'=>'tenant-b-integration-test'
+]);
+WhatsAppIntegrationAudit::captureRequestPayload(['jsonrpc'=>'2.0','method'=>'tools/call'], 'tools/call','messages_list',64);
+WhatsAppIntegrationAudit::setResponse(200,['result'=>['content'=>[]]]);
+WhatsAppIntegrationAudit::flush();
+$s=$pdo->prepare('SELECT tenant_id,protocol,operation FROM whatsapp_integration_requests WHERE tenant_id=? AND credential_id=?');
+$s->execute([$b,72]);$auditB=$s->fetch();
+ok($auditB&&(int)$auditB['tenant_id']===$b&&$auditB['protocol']==='mcp'&&
+    $auditB['operation']==='tools/call · messages_list','MCP transaction stays isolated in its tenant');
+
 $s=$pdo->prepare('SELECT p.tenant_id,p.account_id,p.wa_id,p.status FROM whatsapp_mobile_push_jobs p
     JOIN whatsapp_messages m ON m.id=p.message_id WHERE m.whatsapp_id=?');
 $s->execute(['wamid.test1']);$push=$s->fetch();
@@ -103,3 +149,4 @@ $s=$pdo->prepare('SELECT tenant_id,account_id FROM whatsapp_jobs WHERE id=?');
 $s->execute([$job['job_id']]);$row=$s->fetch();
 ok((int)$row['tenant_id']===$a&&(int)$row['account_id']===$a1,'job isolated');
 echo "All multi-tenant integration tests passed\n";
+

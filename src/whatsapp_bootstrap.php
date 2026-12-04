@@ -54,6 +54,7 @@ function jsonString(mixed $data): string {
     return json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 }
 function response(int $status, mixed $data): never {
+    if (class_exists('WhatsAppIntegrationAudit', false)) WhatsAppIntegrationAudit::setResponse($status,$data);
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
@@ -66,7 +67,14 @@ function requestJson(): array {
     $raw = file_get_contents('php://input', false, null, 0, $max + 1);
     if ($raw === false || strlen($raw) > $max) throw new HttpError('Body too large', 413);
     try { $data = json_decode($raw, true, 64, JSON_THROW_ON_ERROR); }
-    catch (JsonException $e) { throw new HttpError('Invalid JSON'); }
+    catch (JsonException $e) {
+        if (class_exists('WhatsAppIntegrationAudit', false)) WhatsAppIntegrationAudit::captureUnreadableBody($raw);
+        throw new HttpError('Invalid JSON');
+    }
+    if (class_exists('WhatsAppIntegrationAudit', false)) {
+        if (is_array($data)) WhatsAppIntegrationAudit::captureRequestPayload($data,null,null,strlen($raw));
+        else WhatsAppIntegrationAudit::captureUnreadableBody($raw);
+    }
     if (!is_array($data) || array_is_list($data)) throw new HttpError('Expected JSON object');
     return $data;
 }
@@ -118,6 +126,7 @@ function selectedAccount(array $context, ?string $requestedPhoneId): array {
         $account = $s->fetch();
         if (!$account || ($requestedPhoneId && $requestedPhoneId !== $account['phone_number_id']))
             throw new HttpError('WhatsApp number not found for this API key',404);
+        if (class_exists('WhatsAppIntegrationAudit', false)) WhatsAppIntegrationAudit::setAccount((int)$account['id']);
         return $account;
     }
     if ($requestedPhoneId) {
@@ -126,6 +135,7 @@ function selectedAccount(array $context, ?string $requestedPhoneId): array {
         $s->execute([$tenantId,$requestedPhoneId]);
         $account = $s->fetch();
         if (!$account) throw new HttpError('WhatsApp number not found for this tenant',404);
+        if (class_exists('WhatsAppIntegrationAudit', false)) WhatsAppIntegrationAudit::setAccount((int)$account['id']);
         return $account;
     }
     $s = db()->prepare("SELECT * FROM whatsapp_accounts WHERE tenant_id=? AND status='active' ORDER BY id LIMIT 2");
@@ -134,6 +144,7 @@ function selectedAccount(array $context, ?string $requestedPhoneId): array {
     if (count($accounts)===0) throw new HttpError('Tenant has no active WhatsApp number',404);
     if (count($accounts)>1)
         throw new HttpError('Multiple numbers: supply X-WhatsApp-Phone-Id header',400);
+    if (class_exists('WhatsAppIntegrationAudit', false)) WhatsAppIntegrationAudit::setAccount((int)$accounts[0]['id']);
     return $accounts[0];
 }
 function bearerAccount(): array {
@@ -168,3 +179,4 @@ function audit(?int $accountId,string $action,array $details=[]): void {
 }
 function validId(string $s): bool { return (bool)preg_match('/^[0-9]{1,40}$/D', $s); }
 function validPhone(string $s): bool { return (bool)preg_match('/^[0-9]{7,20}$/D', $s); }
+

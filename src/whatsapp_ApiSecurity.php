@@ -170,6 +170,7 @@ final class WhatsAppApiSecurity {
             $s->execute([$hash]);$context=$s->fetch();
         }
         if(!$context)throw new HttpError('Token inválido, expirado ou integração desativada.',401);
+        if(class_exists('WhatsAppIntegrationAudit',false))WhatsAppIntegrationAudit::setContext($context);
         $context['scoped']=$scoped;
         $context['scopes']=[];
         if($scoped){
@@ -223,3 +224,4 @@ final class WhatsAppApiSecurity {
         return $s->rowCount()>0;
     }
 }
+

@@ -15,7 +15,8 @@ final class WhatsAppMetaPanel {
         'templates'=>'templates',
         'aprovacoes'=>'aprovacoes',
         'webhooks'=>'webhooks',
-        'api'=>'api'
+        'api'=>'api',
+        'mcp_hook'=>'mcp_hook'
     ];
 
     private static function sectionForAction(string $action): string {
@@ -530,7 +531,7 @@ final class WhatsAppMetaPanel {
         foreach($accounts as $a)if((int)$a['id']===$selectedId)$current=$a;
         $templateData=['data'=>[]];
         $listError=null;
-        if($current){
+        if($current&&in_array($activeSection,['templates','aprovacoes'],true)){
             try{
                 $after=(string)($_GET['after']??'');
                 if(strlen($after)>600)$after='';
@@ -551,6 +552,25 @@ final class WhatsAppMetaPanel {
             WHERE k.tenant_id=? ORDER BY k.id DESC LIMIT 50');
         $tokensSt->execute([$tenantId]);$keys=array_merge($keys,$tokensSt->fetchAll());
         usort($keys,static fn($a,$b)=>strcmp((string)$b['created_at'],(string)$a['created_at']));
+        $auditRows=[];
+        $auditBefore=self::safeAccountId($_GET['audit_before_id']??null);
+        $auditAccountId=self::safeAccountId($_GET['audit_account_id']??null);
+        if($auditAccountId&&!in_array($auditAccountId,array_map(static fn($a)=>(int)$a['id'],$accounts),true))$auditAccountId=null;
+        $auditSearch=isset($_GET['audit_q'])&&is_string($_GET['audit_q'])?substr(trim($_GET['audit_q']),0,100):'';
+        if($activeSection==='mcp_hook'){
+            WhatsAppIntegrationAudit::ensureSchema();
+            $where=['tenant_id=?'];$params=[$tenantId];
+            if($auditAccountId){$where[]='account_id=?';$params[]=$auditAccountId;}
+            if($auditBefore){$where[]='id<?';$params[]=$auditBefore;}
+            if($auditSearch!==''){
+                $where[]='(request_id LIKE ? OR credential_name LIKE ? OR endpoint LIKE ? OR operation LIKE ?)';
+                $like='%'.$auditSearch.'%';array_push($params,$like,$like,$like,$like);
+            }
+            $stmt=db()->prepare('SELECT id,request_id,account_id,credential_type,credential_name,protocol,http_method,
+                endpoint,operation,http_status,duration_ms,source_ip,user_agent,idempotency_key,request_body_bytes,
+                request_payload,response_payload,created_at FROM whatsapp_integration_requests WHERE '.implode(' AND ',$where).' ORDER BY id DESC LIMIT 50');
+            $stmt->execute($params);$auditRows=$stmt->fetchAll();
+        }
         $flash=$_SESSION['whatsapp_meta_flash']??null;
         unset($_SESSION['whatsapp_meta_flash']);
         $oneTimeKey=$_SESSION['whatsapp_meta_one_time_key']??null;
@@ -624,3 +644,4 @@ final class WhatsAppMetaPanel {
         }
     }
 }
+

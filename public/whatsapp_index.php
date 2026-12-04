@@ -13,6 +13,7 @@ require dirname(__DIR__) . '/src/whatsapp_Mobile.php';
 require dirname(__DIR__) . '/src/whatsapp_Console.php';
 require_once dirname(__DIR__) . '/src/whatsapp_ApiSecurity.php';
 require dirname(__DIR__) . '/src/whatsapp_IntegrationService.php';
+require_once dirname(__DIR__) . '/src/whatsapp_IntegrationAudit.php';
 require dirname(__DIR__) . '/src/whatsapp_Mcp.php';
 
 header('X-Content-Type-Options: nosniff');
@@ -63,6 +64,10 @@ try {
         $path = substr($path,strlen($base)) ?: '/';
     }
     $path = rtrim($path,'/') ?: '/';
+
+    // Apenas chamadas feitas por clientes à REST/MCP entram no MCP-hook.
+    // Webhooks e tráfego interno com a Meta ficam fora deste registro.
+    WhatsAppIntegrationAudit::begin($method,$path);
 
     if ($method === 'GET' && $path === '/mcp-docs') {
         require dirname(__DIR__) . '/public/whatsapp_mcp_docs.php';
@@ -409,3 +414,4 @@ try {
     error_log('gateway failure: ' . get_class($e));
     response(500,['error'=>'Internal gateway error']);
 }
+
