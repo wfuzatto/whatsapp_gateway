@@ -326,9 +326,13 @@ code="$(curl -sS -o "$tmp/media_replay.json" -w '%{http_code}' \
  -H "Authorization: Bearer $token1" -H "Idempotency-Key: $idempotency_key" \
  -F "file=@$tmp/valid.jpg;type=image/jpeg" -F 'caption=Legenda de teste' \
  "$send_url")"
-[[ "$code" == 200 ]] && cmp -s "$tmp/media_send.json" "$tmp/media_replay.json" || {
+[[ "$code" == 200 ]] || {
   echo "Replay idempotente não retornou a mesma resposta: HTTP $code"; cat "$tmp/media_replay.json"; exit 1;
 }
+python3 - "$tmp/media_send.json" "$tmp/media_replay.json" <<'PY'
+import json,sys
+assert json.load(open(sys.argv[1]))==json.load(open(sys.argv[2]))
+PY
 echo "OK: replay da Idempotency-Key não duplica envio"
 code="$(curl -sS -o "$tmp/media_reuse.json" -w '%{http_code}' \
  -H "Authorization: Bearer $token1" -H "Idempotency-Key: $idempotency_key" \
