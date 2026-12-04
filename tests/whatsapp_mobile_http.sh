@@ -253,7 +253,7 @@ echo $p->lastInsertId();
 ' "$accountA" "$phoneA")"
 code="$(curl -sS -D "$tmp/media_gone_headers" -o "$tmp/media_gone.json" -w '%{http_code}' \
   -H "Authorization: Bearer $token1" "$base/media/$media_gone_message_id")"
-[[ "$code" == 404 ]] || { echo "Mídia removida da Meta não retornou 404 seguro: HTTP $code"; cat "$tmp/media_gone.json"; exit 1; }
+[[ "$code" == 410 ]] || { echo "Mídia removida da Meta não retornou 410 seguro: HTTP $code"; cat "$tmp/media_gone.json"; exit 1; }
 grep -q 'A mídia não está mais disponível na Meta após atualizar o endereço' "$tmp/media_gone.json"
 ! grep -qi 'lookaside.fbsbx.com\|signature=\|private-meta-ci-token' "$tmp/media_gone.json" "$tmp/media_gone_headers"
 echo "OK: mídia realmente indisponível retorna erro sem expor URL ou token"
