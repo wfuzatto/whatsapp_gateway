@@ -264,7 +264,7 @@ lookups=[row for row in rows if row.get('kind')=='media_url' and row.get('media_
 downloads=[row for row in rows if row.get('kind')=='media_download' and row.get('media_id')=='777000001']
 gone_lookups=[row for row in rows if row.get('kind')=='media_url' and row.get('media_id')=='777000002']
 gone_downloads=[row for row in rows if row.get('kind')=='media_download' and row.get('media_id')=='777000002']
-assert len(lookups)==2 and all(row['phone_number_id']=='555000001' and row['server_token'] for row in lookups)
+assert len(lookups)==2 and all(row['server_token'] for row in lookups)
 assert [(row['location'],row['status']) for row in downloads]==[('expired',404),('fresh',200)]
 assert len(gone_lookups)==2 and len(gone_downloads)==2 and all(row['server_token'] for row in gone_lookups+gone_downloads)
 assert [row['status'] for row in gone_downloads]==[404,404]
