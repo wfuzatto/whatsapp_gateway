@@ -31,6 +31,12 @@ header('Cache-Control: no-store');
     <p><a class="btn" href="/entrar?destino=token">Gerar token</a></p>
   </section>
 
+  <section class="card">
+    <h2>Auditoria do MCP-hook</h2>
+    <p>A seção <strong>7. MCP-hook</strong> do painel registra, por tenant, chamadas autenticadas de sistemas externos que chegam a <code class="inline">/mcp</code> e <code class="inline">/v1/*</code>. Use-a para confirmar horário, rota, resultado e resumo protegido da chamada recebida pela ZapAPI.</p>
+    <p>Essa auditoria não registra o tráfego interno entre a ZapAPI e a Meta, incluindo <code class="inline">/webhooks/meta</code>. Tokens, segredos e conteúdo sensível são removidos ou mascarados antes de salvar o registro.</p>
+  </section>
+
   <div class="grid">
     <section class="card">
       <h2>1. Acessar seu token</h2>
@@ -242,3 +248,4 @@ header('Cache-Control: no-store');
 <footer>ZapApi · Integração oficial WhatsApp Cloud API · Cada token está restrito ao tenant e ao número autorizados.</footer>
 </body>
 </html>
+
