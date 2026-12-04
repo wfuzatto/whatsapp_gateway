@@ -404,6 +404,13 @@ $check=$pdo->prepare("SELECT status FROM whatsapp_tenants WHERE id=?");
 $check->execute([$tenantId]);
 if($check->fetchColumn()!=="suspended")throw new RuntimeException("Tenant suspension setup failed");
 PHP
+php -r '
+require "src/whatsapp_bootstrap.php";
+$s=db()->prepare("SELECT t.status FROM whatsapp_tenants t JOIN whatsapp_users u ON u.tenant_id=t.id WHERE u.email=?");
+$s->execute(["cliente2@portal-test.invalid"]);
+if($s->fetchColumn()!=="suspended")throw new RuntimeException("Tenant status was not committed");
+echo "OK: suspended tenant state visible to a new connection\n";
+'
 code="$(curl -sS -o "$tmp/suspended_me.json" -w '%{http_code}' \
  -H "Authorization: Bearer $token2" "$base/me")"
 [[ "$code" == 401 ]] || { echo "Sessão de tenant suspenso autenticou no /me: HTTP $code"; cat "$tmp/suspended_me.json"; exit 1; }
