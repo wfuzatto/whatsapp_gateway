@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 12399)
-Total output lines: 799
-
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/whatsapp_bootstrap.php';
@@ -101,11 +98,7 @@ final class WhatsAppMobile {
         $header=(string)($_SERVER['HTTP_AUTHORIZATION']??$_SERVER['REDIRECT_HTTP_AUTHORIZATION']??'');
         if(!preg_match('/^Bearer\s+(za_[a-f0-9]{64})$/D',$header,$match))
             throw new HttpError('Sessão expirada. Faça login novamente.',401);
-        $pdo=db();
-        // Worker connections can be reused between requests; never authenticate
-        // against an abandoned repeatable-read snapshot from an earlier request.
-        if($pdo->inTransaction())$pdo->rollBack();
-        $s=$pdo->prepare("SELECT ms.id AS session_id,ms.tenant_id,ms.user_id,
+        $s=db()->prepare("SELECT ms.id AS session_id,ms.tenant_id,ms.user_id,
              u.name AS user_name,t.name AS tenant_name,t.slug AS tenant_slug
              FROM whatsapp_mobile_sessions ms
              JOIN whatsapp_users u ON u.id=ms.user_id AND u.tenant_id=ms.tenant_id AND u.status='active'
@@ -387,7 +380,34 @@ final class WhatsAppMobile {
             self::updateMediaRequest($requestId,'uncertain','sending');
             throw new HttpError('O envio foi aceito, mas não foi possível confirmar a gravação local.',500);
         }
-        $response=['id'=>(string)$localMessageId,'…399 tokens truncated…last_inbound_at,a.name AS account_name
+        $response=['id'=>(string)$localMessageId,'status'=>'accepted','type'=>$type];
+        self::updateMediaRequest($requestId,'accepted','complete',$response);
+        audit($accountId,'mobile.media.sent',['to'=>$phone,'type'=>$type,'user_id'=>(int)$ctx['user_id']]);
+        response(200,$response);
+    }
+    private static function preview(array $row): string {
+        $raw=$row['payload']??'';
+        if(is_string($raw))$raw=json_decode($raw,true);
+        if(!is_array($raw))return '[Mensagem]';
+        if(($row['message_type']??'')==='text')
+            return substr((string)($raw['text']['body']??''),0,1200);
+        if(($row['message_type']??'')==='template')
+            return '[Template] '.substr((string)($raw['template']['name']??''),0,80);
+        $label=(string)($row['message_type']??'mensagem');
+        $caption=(string)($raw[$label]['caption']??'');
+        return '['.ucfirst($label).'] '.substr($caption,0,500);
+    }
+    private static function accounts(array $ctx): never {
+        $s=db()->prepare("SELECT id,name,waba_id,phone_number_id,status
+                         FROM whatsapp_accounts WHERE tenant_id=? AND status='active' ORDER BY id");
+        $s->execute([$ctx['tenant_id']]);
+        response(200,['data'=>$s->fetchAll()]);
+    }
+    private static function listConversations(array $ctx): never {
+        $tenant=(int)$ctx['tenant_id'];
+        // O filtro tenant_id esta presente tanto na consulta externa quanto na subconsulta.
+        $s=db()->prepare("SELECT m.id,m.account_id,m.wa_id,m.direction,m.message_type,m.payload,
+                m.created_at,c.display_name,c.last_inbound_at,a.name AS account_name
              FROM whatsapp_messages m
              JOIN whatsapp_accounts a ON a.id=m.account_id AND a.tenant_id=m.tenant_id AND a.status='active'
              LEFT JOIN whatsapp_contacts c ON c.account_id=m.account_id AND c.wa_id=m.wa_id
@@ -771,5 +791,4 @@ final class WhatsAppMobile {
         throw new HttpError('Endpoint móvel não encontrado.',404);
     }
 }
-
 
