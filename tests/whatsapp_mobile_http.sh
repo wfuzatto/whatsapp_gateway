@@ -391,12 +391,14 @@ code="$(curl -sS -o "$tmp/media_foreign_conversation.json" -w '%{http_code}' \
 [[ "$code" == 404 ]] || { echo "Conversa sem vínculo na conta/tenant não foi negada: HTTP $code"; exit 1; }
 [[ "$(wc -l < "$tmp/graph.jsonl")" == "$graph_count_before_denied" ]] || { echo "Requisição inválida/estrangeira alcançou a Graph API"; cat "$tmp/graph.jsonl"; exit 1; }
 echo "OK: contas e conversas de outro tenant são negadas antes da Graph"
-php <<'PHP'
+TEST_TOKEN_2="$token2" php <<'PHP'
 require "src/whatsapp_bootstrap.php";
-$pdo=db();$pdo->beginTransaction();
-$s=$pdo->prepare("SELECT tenant_id FROM whatsapp_users WHERE email=?");
-$s->execute(["cliente2@portal-test.invalid"]);
+$pdo=db();$token=(string)getenv("TEST_TOKEN_2");
+$s=$pdo->prepare("SELECT tenant_id FROM whatsapp_mobile_sessions WHERE token_hash=? AND revoked_at IS NULL LIMIT 1");
+$s->execute([hash("sha256",$token)]);
 $tenantId=(int)$s->fetchColumn();
+if($tenantId<1)throw new RuntimeException("Mobile session tenant not found");
+$pdo->beginTransaction();
 $pdo->prepare("UPDATE whatsapp_tenants SET status=? WHERE id=?")
     ->execute(["suspended",$tenantId]);
 $pdo->commit();
@@ -404,12 +406,14 @@ $check=$pdo->prepare("SELECT status FROM whatsapp_tenants WHERE id=?");
 $check->execute([$tenantId]);
 if($check->fetchColumn()!=="suspended")throw new RuntimeException("Tenant suspension setup failed");
 PHP
-php -r '
+TEST_TOKEN_2="$token2" php -r '
 require "src/whatsapp_bootstrap.php";
-$s=db()->prepare("SELECT t.status FROM whatsapp_tenants t JOIN whatsapp_users u ON u.tenant_id=t.id WHERE u.email=?");
-$s->execute(["cliente2@portal-test.invalid"]);
-if($s->fetchColumn()!=="suspended")throw new RuntimeException("Tenant status was not committed");
-echo "OK: suspended tenant state visible to a new connection\n";
+$token=(string)getenv("TEST_TOKEN_2");
+$s=db()->prepare("SELECT t.status FROM whatsapp_tenants t JOIN whatsapp_mobile_sessions ms ON ms.tenant_id=t.id WHERE ms.token_hash=? AND ms.revoked_at IS NULL LIMIT 1");
+$s->execute([hash("sha256",$token)]);
+$status=$s->fetchColumn();
+if($status!=="suspended")throw new RuntimeException("Suspended tenant state was not committed: ".var_export($status,true));
+echo "OK: suspended tenant state visible to a new connection\\n";
 '
 code="$(curl -sS -o "$tmp/suspended_me.json" -w '%{http_code}' \
  -H "Authorization: Bearer $token2" "$base/me")"
@@ -417,12 +421,14 @@ code="$(curl -sS -o "$tmp/suspended_me.json" -w '%{http_code}' \
 code="$(curl -sS -o "$tmp/media_suspended.json" -w '%{http_code}' \
  -H "Authorization: Bearer $token2" -H 'Idempotency-Key: mobile-media-ci-suspended-0001' \
  -F "file=@$tmp/valid.jpg;type=image/jpeg" "$base/conversations/$idB/media")"
-php <<'PHP'
+TEST_TOKEN_2="$token2" php <<'PHP'
 require "src/whatsapp_bootstrap.php";
-$s=db()->prepare("SELECT tenant_id FROM whatsapp_users WHERE email=?");
-$s->execute(["cliente2@portal-test.invalid"]);
+$token=(string)getenv("TEST_TOKEN_2");
+$s=db()->prepare("SELECT tenant_id FROM whatsapp_mobile_sessions WHERE token_hash=? AND revoked_at IS NULL LIMIT 1");
+$s->execute([hash("sha256",$token)]);
+$tenantId=(int)$s->fetchColumn();
 db()->prepare("UPDATE whatsapp_tenants SET status=? WHERE id=?")
-    ->execute(["active",$s->fetchColumn()]);
+    ->execute(["active",$tenantId]);
 PHP
 [[ "$code" == 401 ]] || { echo "Sessão suspensa não foi negada: HTTP $code"; exit 1; }
 echo "OK: sessão suspensa negada"
@@ -454,4 +460,3 @@ code="$(curl -sS -o "$tmp/media_revoked.json" -w '%{http_code}' \
  -F "file=@$tmp/valid.jpg;type=image/jpeg" "$send_url")"
 [[ "$code" == 401 ]] || { echo "Sessão revogada ainda enviou mídia: HTTP $code"; exit 1; }
 echo "OK: revogacao de sessao"
-
