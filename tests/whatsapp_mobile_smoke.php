@@ -29,6 +29,9 @@ ensureMobile((int)db()->query("SELECT COUNT(*) FROM information_schema.tables
 $conversationColumns=db()->query('SHOW COLUMNS FROM whatsapp_conversations')->fetchAll(PDO::FETCH_COLUMN,0);
 ensureMobile(count(array_intersect(['archived_at','pinned_at','manual_unread'],$conversationColumns))===3,
     'conversation filters are available to mobile API');
+$conversationIndexes=db()->query('SHOW INDEX FROM whatsapp_conversations')->fetchAll(PDO::FETCH_COLUMN,2);
+ensureMobile(in_array('idx_conversation_tenant_flags',$conversationIndexes,true),
+    'conversation flag index supports ordered filters');
 ensureMobile(WhatsAppMobile::countVariables('Olá {{1}} {{2}} {{1}}')===2,'template variables unique');
 ensureMobile(WhatsAppMobile::countVariables('Sem variáveis')===0,'template without variables');
 echo "All mobile smoke tests passed\n";
