@@ -70,11 +70,20 @@ final class WhatsAppMobile {
     }
 
     private static function rateLimitLogin(string $email): void {
+        // Tabela própria da API móvel; o login não depende das migrações do portal web.
+        db()->exec("CREATE TABLE IF NOT EXISTS whatsapp_mobile_login_attempts (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            key_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+            action VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+            created_at DATETIME NOT NULL,
+            INDEX idx_mobile_login_attempt_key (key_hash,action,created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $ip=(string)($_SERVER['REMOTE_ADDR']??'unknown');
         $hash=hash('sha256',"mobile-login|".$ip."|".$email);
-        $s=db()->prepare("INSERT INTO whatsapp_signup_attempts(key_hash,action) VALUES (?,'login')");
+        $s=db()->prepare("INSERT INTO whatsapp_mobile_login_attempts(key_hash,action,created_at)
+            VALUES (?,'login',UTC_TIMESTAMP())");
         $s->execute([$hash]);
-        $s=db()->prepare("SELECT COUNT(*) FROM whatsapp_signup_attempts WHERE key_hash=?
+        $s=db()->prepare("SELECT COUNT(*) FROM whatsapp_mobile_login_attempts WHERE key_hash=?
              AND action='login' AND created_at>UTC_TIMESTAMP()-INTERVAL 1 HOUR");
         $s->execute([$hash]);
         if((int)$s->fetchColumn()>12)throw new HttpError('Muitas tentativas. Tente novamente mais tarde.',429);
