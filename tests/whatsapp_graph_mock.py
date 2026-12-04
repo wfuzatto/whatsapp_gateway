@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local Graph API fixture used only by the mobile HTTP integration test."""
 import json
+import base64
 import re
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -9,7 +10,9 @@ from urllib.parse import parse_qs, urlsplit
 PORT = int(sys.argv[1])
 LOG_PATH = sys.argv[2]
 MEDIA_LOOKUPS = {}
-MEDIA_BYTES = b"qa-media-download-content"
+MEDIA_BYTES = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/GccAAAAASUVORK5CYII="
+)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -120,3 +123,4 @@ class Handler(BaseHTTPRequestHandler):
 
 
 HTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+
