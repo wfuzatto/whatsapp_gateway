@@ -9,14 +9,42 @@ final class WhatsAppMobile {
     private const PREFIX='/mobile-api/v1';
     private const TOKEN_LIFETIME=604800; // sete dias; logout revoga
     private static function tables(): void {
-        // Instalacao aditiva: nao altera nenhuma tabela ja existente do gateway.
-        // Permissoes CREATE sao as mesmas usadas no instalador do gateway.
-        $sql=file_get_contents(dirname(__DIR__).'/database/whatsapp_mobile.sql');
-        if($sql===false)throw new RuntimeException('Migration unavailable');
-        preg_match_all('/CREATE TABLE IF NOT EXISTS whatsapp_[a-z_]+\s*\(.*?\)\s*ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;/s',
-            $sql,$matches);
-        if(count($matches[0])!==2)throw new RuntimeException('Mobile schema mismatch');
-        foreach($matches[0] as $query)db()->exec($query);
+        static $ready=false;
+        if($ready)return;
+        // O controlador móvel cria apenas suas próprias tabelas; não lê migrações da aplicação web.
+        db()->exec("CREATE TABLE IF NOT EXISTS whatsapp_mobile_sessions (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            tenant_id BIGINT UNSIGNED NOT NULL,
+            user_id BIGINT UNSIGNED NOT NULL,
+            token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+            expires_at DATETIME NOT NULL,
+            revoked_at DATETIME DEFAULT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_mobile_session_user (tenant_id,user_id,expires_at),
+            FOREIGN KEY (tenant_id) REFERENCES whatsapp_tenants(id),
+            FOREIGN KEY (user_id) REFERENCES whatsapp_users(id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        db()->exec("CREATE TABLE IF NOT EXISTS whatsapp_mobile_devices (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            tenant_id BIGINT UNSIGNED NOT NULL,
+            user_id BIGINT UNSIGNED NOT NULL,
+            session_id BIGINT UNSIGNED NOT NULL,
+            token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+            token_box TEXT NOT NULL,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_mobile_devices_tenant (tenant_id,user_id),
+            FOREIGN KEY (tenant_id) REFERENCES whatsapp_tenants(id),
+            FOREIGN KEY (user_id) REFERENCES whatsapp_users(id),
+            FOREIGN KEY (session_id) REFERENCES whatsapp_mobile_sessions(id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        db()->exec("CREATE TABLE IF NOT EXISTS whatsapp_mobile_login_attempts (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            key_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+            action VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+            created_at DATETIME NOT NULL,
+            INDEX idx_mobile_login_attempt_key (key_hash,action,created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $ready=true;
     }
     private static function bodyString(array $data,string $field,int $max=300): string {
         $value=$data[$field]??null;
@@ -70,14 +98,7 @@ final class WhatsAppMobile {
     }
 
     private static function rateLimitLogin(string $email): void {
-        // Tabela própria da API móvel; o login não depende das migrações do portal web.
-        db()->exec("CREATE TABLE IF NOT EXISTS whatsapp_mobile_login_attempts (
-            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-            key_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-            action VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-            created_at DATETIME NOT NULL,
-            INDEX idx_mobile_login_attempt_key (key_hash,action,created_at)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        // A tabela é criada pela inicialização móvel acima.
         $ip=(string)($_SERVER['REMOTE_ADDR']??'unknown');
         $hash=hash('sha256',"mobile-login|".$ip."|".$email);
         $s=db()->prepare("INSERT INTO whatsapp_mobile_login_attempts(key_hash,action,created_at)
